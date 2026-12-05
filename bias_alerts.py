@@ -15,7 +15,7 @@ import pandas as pd
 import bias_engine as be
 
 # ============================== SETTINGS =====================================
-ENTRY_TFS = ["30m," "15m"]                      # session entry timeframe: ["30m"], ["15m"] or ["30m", "15m"]
+ENTRY_TFS = ["30m", "15m"]                      # session entry timeframe: ["30m"], ["15m"] or ["30m", "15m"]
 BIAS_SOURCES = ["WD", "DH4"]             # "WD" = Weekly/Daily bias, "DH4" = Daily/H4 bias (both = more signals)
 #KINDS = {"SESSION", "H4", "H2"}          # remove one to stop those alerts
 #RR = 2.0                                 # target shown in the message (x SL distance)
