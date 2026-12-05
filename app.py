@@ -1,254 +1,192 @@
-import os
-from datetime import date, datetime, timedelta, timezone
+import os, time
+from datetime import date, timedelta
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from streamlit_autorefresh import st_autorefresh
 
 from data_provider import TwelveDataClient
+from strategy_engine import EngineConfig, compute_bias_state, run_cisd
 from telegram_alerts import TelegramAlerter, build_signal_message
+from signal_store import save_signal, mark_sent, history
 
 st.set_page_config(page_title="Eagle Trading Terminal", page_icon="📈", layout="wide")
-
 st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&display=swap');
-html, body, [class*="css"] {font-family:Inter,sans-serif}
-.stApp {background:#080d18;color:#e7edf7}
-[data-testid="stSidebar"] {background:#0d1524;border-right:1px solid #1d2b40}
-[data-testid="stHeader"] {background:rgba(8,13,24,.92)}
-.block-container {padding-top:1.1rem;max-width:1680px}
-.hero {background:linear-gradient(115deg,#12243a,#101a2c 60%,#132b32);
-border:1px solid #263c55;border-radius:18px;padding:20px 24px;margin-bottom:16px}
-.eyebrow {color:#82a2bf;font-size:10px;letter-spacing:2.2px;font-weight:800}
-.hero-title {font-size:27px;font-weight:800;color:#f2f6fc;margin:4px 0}
-.hero-sub {color:#9eb1c8;font-size:12px}
-.panel {background:#101a2b;border:1px solid #22334b;border-radius:14px;padding:14px 16px}
-.panel-label {color:#8da3bf;font-size:10px;letter-spacing:1.1px;font-weight:800}
-.panel-value {color:#f1f5fc;font-size:21px;font-weight:800;margin-top:7px}
-.small-note {color:#8297b2;font-size:11px}
-div[data-testid="stMetric"] {background:#101a2b;border:1px solid #22334b;padding:12px 14px;border-radius:13px}
-div[data-testid="stMetricLabel"] {color:#8da3bf}
-div[data-testid="stMetricValue"] {color:#f2f6fc}
-.stButton>button {border-radius:9px;font-weight:700;min-height:2.55rem}
-.stTabs [data-baseweb="tab"] {color:#9db0c8;font-weight:600}
-.stTabs [aria-selected="true"] {color:#f5f7fb!important}
-hr {border-color:#223149}
-</style>
-""", unsafe_allow_html=True)
+html, body, [class*="css"] {font-family:Inter,sans-serif}.stApp{background:#080d18;color:#e7edf7}
+[data-testid="stSidebar"]{background:#0d1524;border-right:1px solid #1d2b40}[data-testid="stHeader"]{background:rgba(8,13,24,.92)}
+.block-container{padding-top:1.1rem;max-width:1680px}.hero{background:linear-gradient(115deg,#12243a,#101a2c 60%,#132b32);border:1px solid #263c55;border-radius:18px;padding:20px 24px;margin-bottom:16px}
+.eyebrow{color:#82a2bf;font-size:10px;letter-spacing:2.2px;font-weight:800}.hero-title{font-size:27px;font-weight:800;color:#f2f6fc;margin:4px 0}.hero-sub{color:#9eb1c8;font-size:12px}
+.stButton>button{border-radius:9px;font-weight:700;min-height:2.45rem}div[data-testid="stMetric"]{background:#101a2b;border:1px solid #22334b;padding:12px 14px;border-radius:13px}
+hr{border-color:#223149}
+</style>""",unsafe_allow_html=True)
 
-def secret_or_env(name, default=""):
-    try:
-        return st.secrets.get(name, os.getenv(name, default))
-    except Exception:
-        return os.getenv(name, default)
+def secret(name, default=""):
+    try: return st.secrets.get(name,os.getenv(name,default))
+    except Exception: return os.getenv(name,default)
 
-# Sidebar controls
+@st.cache_data(ttl=45,show_spinner=False)
+def fetch_bundle(api_key,symbol,start_date,end_date,data_tz,bias_model):
+    client=TwelveDataClient(api_key)
+    def get(tf):
+        x=client.fetch_time_series(symbol,tf,start_date,end_date,data_tz,max_points=5000)
+        # Twelve Data returns naive timestamps in the requested timezone.
+        idx=pd.DatetimeIndex(x.index)
+        try:
+            idx=idx.tz_localize(data_tz,ambiguous="infer",nonexistent="shift_forward")
+        except Exception:
+            idx=idx.tz_localize(data_tz,ambiguous="NaT",nonexistent="shift_forward")
+        x.index=idx.tz_convert("UTC")
+        x=x.loc[~x.index.isna()]
+        return x.sort_index()
+    m30=get("30min")
+    if bias_model=="Weekly / Daily":
+        bos=get("1day"); source=get("1week")
+        bias=compute_bias_state(bos,source,1,1,30,bos_minutes=1440,source_minutes=10080)
+    else:
+        bos=get("4h"); source=get("1day")
+        bias=compute_bias_state(bos,source,1,1,30,bos_minutes=240,source_minutes=1440)
+    return m30,bias,bos,source
+
 with st.sidebar:
     st.markdown("## ◈ EAGLE TERMINAL")
-    st.caption("MULTI-TIMEFRAME STRATEGY WORKSPACE")
-    st.divider()
-    page = st.radio("WORKSPACE", ["Overview", "Chart & data", "Telegram alerts", "Strategy settings"], label_visibility="collapsed")
-    st.divider()
-    st.markdown("#### MARKET DATA")
-    api_key = st.text_input("Twelve Data API key", value=secret_or_env("TWELVE_DATA_API_KEY"), type="password")
-    symbol = st.text_input("Symbol", "EUR/USD")
-    intervals = {
-        "30 minutes":"30min", "2 hours":"2h", "4 hours":"4h",
-        "1 day":"1day", "1 week":"1week", "1 month":"1month",
-        "15 minutes":"15min", "1 hour":"1h"
-    }
-    tf_label = st.selectbox("Chart timeframe", list(intervals), index=0)
-    interval = intervals[tf_label]
-    period = st.selectbox("Historical data", ["1 month","3 months","6 months","1 year"], index=2)
-    days = {"1 month":30,"3 months":90,"6 months":183,"1 year":365}[period]
-    end_date = date.today()
-    start_date = end_date - timedelta(days=days)
-    data_tz = st.selectbox("Data timezone", ["UTC","Asia/Dubai","America/New_York","Asia/Kolkata"])
-    fetch = st.button("↻ Fetch market data", type="primary", use_container_width=True)
-    st.divider()
-    st.caption("DATA: TWELVE DATA · EXECUTION: DISABLED")
+    st.caption("PINE-SCRIPT-INSPIRED 30M CISD ENGINE")
+    page=st.radio("WORKSPACE",["Overview","Chart & signals","Telegram alerts","Strategy settings"])
+    st.divider(); st.markdown("#### MARKET DATA")
+    api_key=st.text_input("Twelve Data API key",value=secret("TWELVE_DATA_API_KEY"),type="password")
+    symbol=st.text_input("Symbol","EUR/USD").strip().upper()
+    period=st.selectbox("Historical data",["1 month","3 months","6 months","1 year"],index=1)
+    days={"1 month":30,"3 months":90,"6 months":183,"1 year":365}[period]
+    data_tz=st.selectbox("Twelve Data timezone",["UTC","Asia/Dubai","America/New_York","Asia/Kolkata"])
+    bias_model=st.radio("30m bias model",["Weekly / Daily","Daily / H4"],index=0,horizontal=True,help="Switch the HTF bias source used by the 30-minute CISD filter.")
+    st.divider(); st.markdown("#### LIVE UPDATES")
+    live=st.toggle("Auto-refresh market data",value=False)
+    refresh_seconds=st.selectbox("Refresh interval",[30,60,120,300],index=1,format_func=lambda x:f"{x} seconds",disabled=not live)
+    fetch_now=st.button("↻ Fetch / refresh now",type="primary",use_container_width=True)
+    st.divider(); st.markdown("#### CISD SETTINGS")
+    max_cisd=st.slider("Max candles after sweep",1,20,6)
+    require_body=st.toggle("Require 40% candle body",value=True)
+    sl_buffer=st.number_input("SL buffer (price)",min_value=0.0,value=0.0,format="%.5f")
+    rr=st.select_slider("Target multiple",options=[1.0,1.5,2.0,3.0],value=2.0,format_func=lambda x:f"{x:g}R")
+    ny_clock=st.toggle("Use New York session clock",value=False)
+    london_only=st.toggle("New York uses London range only",value=True)
+    st.divider(); st.caption("Data: Twelve Data · Signals: closed 30m bars only")
 
-if "ohlc" not in st.session_state:
-    st.session_state.ohlc = None
-    st.session_state.request_info = None
-if "telegram_test" not in st.session_state:
-    st.session_state.telegram_test = None
+if live and api_key:
+    st_autorefresh(interval=refresh_seconds*1000,key="market_refresh")
+if fetch_now:
+    st.cache_data.clear()
 
-if fetch:
-    if not api_key.strip():
-        st.error("Add your Twelve Data API key in the sidebar.")
-    else:
-        try:
-            with st.spinner("Loading candles from Twelve Data…"):
-                client = TwelveDataClient(api_key)
-                candles = client.fetch_time_series(symbol.strip(), interval, start_date, end_date, data_tz, max_points=5000)
-                st.session_state.ohlc = candles
-                st.session_state.request_info = {
-                    "symbol":symbol.strip().upper(),"interval":interval,
-                    "timeframe":tf_label,"timezone":data_tz,"period":period
-                }
-            st.toast(f"Loaded {len(candles):,} candles", icon="✅")
-        except Exception as e:
-            st.error(f"Market data error: {e}")
+start_date=date.today()-timedelta(days=days); end_date=date.today()
+cache_key=(symbol,bias_model,period,data_tz,api_key[-4:])
+if "bundle_key" not in st.session_state: st.session_state.bundle_key=None
+if "bundle" not in st.session_state: st.session_state.bundle=None
+should_fetch=bool(api_key) and (fetch_now or live or st.session_state.bundle is None or st.session_state.bundle_key!=cache_key)
+if should_fetch:
+    try:
+        with st.spinner("Fetching 30m candles and the selected higher-timeframe bias data…"):
+            st.session_state.bundle=fetch_bundle(api_key,symbol,start_date,end_date,data_tz,bias_model)
+            st.session_state.bundle_key=cache_key
+            st.session_state.loaded_at=pd.Timestamp.now(tz="UTC")
+            if "session_started_at" not in st.session_state:
+                st.session_state.session_started_at=st.session_state.loaded_at
+    except Exception as e: st.error(f"Market data error: {e}")
 
-df = st.session_state.ohlc
-req = st.session_state.request_info
+bundle=st.session_state.bundle
+result=None; details={}; cfg=EngineConfig(bias_model=bias_model,max_cisd=max_cisd,require_body=require_body,sl_buffer=sl_buffer,rr=rr,ny_clock=ny_clock,london_only=london_only)
+if bundle:
+    m30,bias_bars,engine_bars,projection_bars=bundle
+    result,details=run_cisd(m30,bias_bars,cfg)
+    # Save each newly discovered confirmed signal once; send only when Telegram is configured.
+    for sig in result.signal.dropna():
+        is_new,fp=save_signal(sig,symbol)
+        # Do not blast the user with alerts from months of backfilled history on first load.
+        # Alert only when the signal candle closed after this app session began.
+        session_start=st.session_state.get("session_started_at",pd.Timestamp.now(tz="UTC"))
+        is_live_event=pd.Timestamp(sig["timestamp"]).tz_convert("UTC")+pd.Timedelta(minutes=30)>=session_start
+        if is_new and is_live_event:
+            token=st.session_state.get("telegram_token",secret("TELEGRAM_BOT_TOKEN")); chat=st.session_state.get("telegram_chat_id",secret("TELEGRAM_CHAT_ID"))
+            if token and chat:
+                try:
+                    msg=build_signal_message({"side":sig["side"],"symbol":symbol,"timeframe":"30m","bias_model":bias_model,"bias":sig["bias"],"entry_type":"Session sweep + CISD","session":sig["session"],"entry":sig["entry"],"stop_loss":sig["stop_loss"],"take_profit":sig["take_profit"],"rr":sig["rr"],"timestamp":pd.Timestamp(sig["timestamp"]).strftime("%Y-%m-%d %H:%M UTC"),"source":sig["source"]})
+                    TelegramAlerter(token,chat).send_message(msg); mark_sent(fp)
+                except Exception as e: st.warning(f"Signal saved, but Telegram delivery failed: {e}")
 
-st.markdown("""
-<div class="hero">
- <div class="eyebrow">EAGLE EYE SYSTEMS · STRATEGY RESEARCH</div>
- <div class="hero-title">HTF Sweep / Rejection <span style="color:#55d6ae">×</span> LTF BOS Bias</div>
- <div class="hero-sub">Multi-timeframe market structure · Session liquidity sweeps · 30m CISD · Telegram notifications</div>
-</div>
-""", unsafe_allow_html=True)
-
-if df is not None and len(df):
-    last = df.iloc[-1]
-    prev = df.iloc[-2] if len(df)>1 else last
-    pct = (float(last.close)/float(prev.close)-1)*100 if float(prev.close) else 0
-    cols = st.columns(4)
-    cols[0].metric("LAST CLOSE", f"{float(last.close):,.5f}", f"{pct:+.2f}%")
-    cols[1].metric("CANDLES", f"{len(df):,}")
-    cols[2].metric("TIMEFRAME", req["timeframe"])
-    cols[3].metric("DATA SOURCE", "TWELVE DATA")
+st.markdown('<div class="hero"><div class="eyebrow">EAGLE EYE SYSTEMS · STRATEGY RESEARCH</div><div class="hero-title">HTF Sweep / Rejection <span style="color:#55d6ae">×</span> 30m Session CISD</div><div class="hero-sub">Selectable Weekly/Daily or Daily/H4 bias · Asia, London and New York sessions · Confirmed candle alerts</div></div>',unsafe_allow_html=True)
+if bundle and result is not None and not result.empty:
+    last=result.iloc[-1]; side="BUY" if pd.notna(last.signal) and last.signal["side"]=="BUY" else "SELL" if pd.notna(last.signal) else "—"
+    cols=st.columns(5); cols[0].metric("30M BIAS",details["bias"]); cols[1].metric("CURRENT SESSION",str(last.session)); cols[2].metric("LATEST STATE",str(last.status)); cols[3].metric("LATEST SIGNAL",side); cols[4].metric("CLOSED 30M BARS",f"{len(result):,}")
 else:
-    cols=st.columns(4)
-    cols[0].metric("LAST CLOSE","—")
-    cols[1].metric("CANDLES","—")
-    cols[2].metric("TIMEFRAME",tf_label)
-    cols[3].metric("DATA SOURCE","TWELVE DATA")
+    st.info("Enter your Twelve Data API key, then fetch data. The strategy requires 30-minute candles plus the HTFs used by the selected bias model.")
 
-if page == "Overview":
-    st.markdown("### Strategy overview")
-    a,b,c = st.columns([1.2,1,1])
-    with a:
-        st.markdown('<div class="panel"><div class="panel-label">BIAS MODEL</div><div class="panel-value">W / D1 or D1 / H4</div><div class="small-note">Selectable entry filter for 30-minute CISD</div></div>', unsafe_allow_html=True)
-    with b:
-        st.markdown('<div class="panel"><div class="panel-label">SIGNAL ENGINE</div><div class="panel-value">Parity build pending</div><div class="small-note">No placeholder signals are generated</div></div>', unsafe_allow_html=True)
-    with c:
-        st.markdown('<div class="panel"><div class="panel-label">TELEGRAM</div><div class="panel-value">Configurable</div><div class="small-note">Test delivery from Alerts page</div></div>', unsafe_allow_html=True)
-    st.markdown("### Workspace")
-    x,y = st.columns([1.6,1])
-    with x:
-        st.markdown("**Market chart**")
-        if df is not None and len(df):
-            fig=go.Figure(go.Candlestick(x=df.index,open=df.open,high=df.high,low=df.low,close=df.close,
-                increasing_line_color="#22c997",decreasing_line_color="#f05c70",
-                increasing_fillcolor="#22c997",decreasing_fillcolor="#f05c70"))
-            fig.update_layout(template="plotly_dark",height=470,paper_bgcolor="#080d18",plot_bgcolor="#080d18",
-                margin=dict(l=5,r=5,t=10,b=5),xaxis_rangeslider_visible=False,
-                font=dict(family="Inter",color="#c4d1e3"),hovermode="x unified")
-            fig.update_xaxes(gridcolor="#1c2a40")
-            fig.update_yaxes(gridcolor="#1c2a40",side="right")
-            st.plotly_chart(fig,use_container_width=True)
-        else:
-            st.info("Fetch Twelve Data candles from the sidebar to populate the chart.")
-    with y:
-        st.markdown("**Strategy modules from your Pine Script**")
-        modules=[
-            "HTF sweep / A-V rejection",
-            "Body pivot and LTF BOS",
-            "Bull / bear bias state machine",
-            "BOS invalidation and flip",
-            "H2 / H4 sweep entries",
-            "Asia / London / New York ranges",
-            "30-minute session sweep + CISD",
-        ]
-        for m in modules: st.markdown(f"◈ {m}")
-        st.warning("The Python strategy engine still needs porting and bar-by-bar parity validation. Signals and performance figures remain disabled until then.")
+if page=="Overview":
+    st.subheader("Live strategy status")
+    if bundle and result is not None and not result.empty:
+        a,b=st.columns([1.2,1])
+        with a:
+            st.markdown(f"**Bias model:** {bias_model}  \n**HTF source:** {details.get('source','—')}  \n**Current session:** {details.get('session','—')}  \n**Last completed 30m candle:** {details.get('last_closed','—')}")
+            st.info(details.get("status","Waiting"))
+        with b:
+            st.markdown("**Signal diagnostics**")
+            st.write("The status distinguishes waiting for HTF bias, waiting for a session sweep, and an armed sweep waiting for CISD.")
+            st.metric("Signals in loaded history",int(result.signal.notna().sum()))
+        st.subheader("Recent signals")
+        sigs=result[result.signal.notna()].tail(10)
+        if sigs.empty: st.info("No confirmed BUY/SELL CISD signal in the loaded history yet. This is not an error: the engine is waiting for the full bias → session sweep → CISD sequence.")
+        else: st.dataframe(pd.DataFrame([x for x in sigs.signal]),use_container_width=True)
+    else: st.info("Fetch data to calculate the strategy.")
 
-elif page == "Chart & data":
-    st.markdown("### Chart & OHLC data")
-    if df is None or df.empty:
-        st.info("Fetch data using the sidebar.")
-    else:
-        fig=go.Figure(go.Candlestick(x=df.index,open=df.open,high=df.high,low=df.low,close=df.close,
-            increasing_line_color="#22c997",decreasing_line_color="#f05c70",
-            increasing_fillcolor="#22c997",decreasing_fillcolor="#f05c70",name=symbol))
-        fig.update_layout(template="plotly_dark",height=650,paper_bgcolor="#080d18",plot_bgcolor="#080d18",
-            margin=dict(l=8,r=8,t=15,b=8),xaxis_rangeslider_visible=False,hovermode="x unified")
-        fig.update_xaxes(gridcolor="#1c2a40")
-        fig.update_yaxes(gridcolor="#1c2a40",side="right")
+elif page=="Chart & signals":
+    st.subheader("30-minute chart and signals")
+    if bundle and result is not None and not result.empty:
+        view=result.tail(500)
+        fig=go.Figure(go.Candlestick(x=view.index,open=view.open,high=view.high,low=view.low,close=view.close,name=symbol,increasing_line_color="#22c997",decreasing_line_color="#f05c70"))
+        buys=view[view.signal.apply(lambda x:isinstance(x,dict) and x.get("side")=="BUY")]
+        sells=view[view.signal.apply(lambda x:isinstance(x,dict) and x.get("side")=="SELL")]
+        if not buys.empty: fig.add_trace(go.Scatter(x=buys.index,y=buys.low,mode="markers",name="BUY CISD",marker=dict(symbol="triangle-up",size=13,color="#22c997")))
+        if not sells.empty: fig.add_trace(go.Scatter(x=sells.index,y=sells.high,mode="markers",name="SELL CISD",marker=dict(symbol="triangle-down",size=13,color="#f05c70")))
+        fig.update_layout(template="plotly_dark",height=650,paper_bgcolor="#080d18",plot_bgcolor="#080d18",margin=dict(l=8,r=8,t=20,b=8),xaxis_rangeslider_visible=False,hovermode="x unified")
+        fig.update_xaxes(gridcolor="#1c2a40"); fig.update_yaxes(gridcolor="#1c2a40",side="right")
         st.plotly_chart(fig,use_container_width=True)
-        st.download_button("Download complete OHLC CSV",df.to_csv().encode(),file_name=f"{req['symbol'].replace('/','_')}_{req['interval']}.csv",mime="text/csv")
-        st.dataframe(df.tail(500),use_container_width=True,height=360)
+        signals=result[result.signal.notna()]
+        if not signals.empty:
+            rows=[]
+            for sig in signals.signal:
+                rows.append({"Time":sig["timestamp"],"Side":sig["side"],"Session":sig["session"],"Entry":sig["entry"],"SL":sig["stop_loss"],"TP":sig["take_profit"],"RR":sig["rr"],"Bias":sig["bias"],"Source":sig["source"]})
+            st.subheader("Signal history"); st.dataframe(pd.DataFrame(rows).sort_values("Time",ascending=False),use_container_width=True)
+        st.download_button("Download 30m candles + diagnostics CSV",result.drop(columns=["signal"]).to_csv().encode(),file_name=f"{symbol.replace('/','_')}_30m_strategy.csv",mime="text/csv")
+    else: st.info("Fetch data first.")
 
-elif page == "Telegram alerts":
-    st.markdown("### Telegram notification setup")
-    st.write("Connect a Telegram bot and test delivery. Signal notifications will be triggered by the validated Python strategy engine once the Pine logic has been ported.")
-    with st.form("telegram_settings"):
-        bot_token=st.text_input("Telegram bot token",value=secret_or_env("TELEGRAM_BOT_TOKEN"),type="password",help="Create a bot with BotFather. Keep this token private.")
-        chat_id=st.text_input("Telegram chat ID",value=secret_or_env("TELEGRAM_CHAT_ID"),help="Send /start to your bot first, then obtain your chat ID.")
-        st.markdown("**Signal types to notify**")
-        alert_buy=st.checkbox("BUY signals",True)
-        alert_sell=st.checkbox("SELL signals",True)
-        alert_wd=st.checkbox("Weekly / Daily bias (W/D1)",True)
-        alert_dh4=st.checkbox("Daily / H4 bias (D1/H4)",True)
-        alert_h2h4=st.checkbox("H2 / H4 sweep entries",True)
-        alert_cisd=st.checkbox("30m session sweep + CISD",True)
-        submitted=st.form_submit_button("Save alert preferences",type="primary")
-    if submitted:
-        st.session_state.telegram_preferences={
-            "buy":alert_buy,"sell":alert_sell,"weekly_daily":alert_wd,
-            "daily_h4":alert_dh4,"h2_h4":alert_h2h4,"cisd":alert_cisd
-        }
-        st.session_state.telegram_runtime={"token":bot_token,"chat_id":chat_id}
-        st.success("Preferences saved for this app session.")
-    runtime=st.session_state.get("telegram_runtime",{"token":secret_or_env("TELEGRAM_BOT_TOKEN"),"chat_id":secret_or_env("TELEGRAM_CHAT_ID")})
-    if st.button("✉ Send Telegram test message",type="secondary"):
-        if not runtime.get("token") or not runtime.get("chat_id"):
-            st.error("Enter and save your bot token and chat ID first.")
+elif page=="Telegram alerts":
+    st.subheader("Telegram signal delivery")
+    st.write("You can enter credentials for this session or store them in Streamlit Cloud → App settings → Secrets. Newly detected confirmed CISD signals are stored in SQLite before notification to reduce duplicate sends.")
+    with st.form("telegram_credentials"):
+        bot_token=st.text_input("Telegram bot token",value=st.session_state.get("telegram_token",secret("TELEGRAM_BOT_TOKEN")),type="password")
+        chat_id=st.text_input("Telegram chat ID",value=st.session_state.get("telegram_chat_id",secret("TELEGRAM_CHAT_ID")))
+        saved=st.form_submit_button("Save Telegram settings")
+    if saved:
+        st.session_state.telegram_token=bot_token.strip(); st.session_state.telegram_chat_id=chat_id.strip(); st.success("Telegram credentials saved for this session.")
+    if st.button("Send Telegram test message"):
+        token=st.session_state.get("telegram_token",secret("TELEGRAM_BOT_TOKEN")); chat=st.session_state.get("telegram_chat_id",secret("TELEGRAM_CHAT_ID"))
+        if not token or not chat: st.error("Enter Telegram bot token and chat ID, or add them in Streamlit Secrets.")
         else:
-            try:
-                msg=("🔔 <b>EAGLE TRADING TERMINAL — TEST</b>\n\n"
-                     "Telegram connection successful.\n"
-                     "Symbol: EUR/USD\n"
-                     "Alert routing: enabled after strategy validation.\n"
-                     "No trade signal is implied by this test.")
-                TelegramAlerter(runtime["token"],runtime["chat_id"]).send_message(msg)
-                st.success("Test message sent. Check your Telegram chat.")
-            except Exception as e:
-                st.error(f"Telegram delivery failed: {e}")
-    st.markdown("---")
-    st.markdown("#### Signal message format")
-    demo=build_signal_message({
-        "side":"BUY","symbol":"EUR/USD","timeframe":"30m",
-        "bias_model":"Weekly / Daily","bias":"BULLISH",
-        "entry_type":"Session sweep + CISD","session":"London reversal",
-        "entry":1.08500,"stop_loss":1.08350,"take_profit":1.08800,
-        "rr":2.0,"timestamp":"2026-12-05 10:30 UTC","source":"Low sweep + V rejection"
-    })
-    st.code(demo,language="text")
-    st.caption("Illustrative message only. No actual signal is generated by this preview.")
-    st.info("The strategy engine will call the Telegram notifier only after a confirmed bar-close signal. A unique signal ID will prevent duplicate notifications after reruns or restarts.")
+            try: TelegramAlerter(token,chat).send_message("🔔 <b>EAGLE TERMINAL — TEST</b>\nTelegram connection successful. No trade signal is implied."); st.success("Test message sent.")
+            except Exception as e: st.error(f"Telegram error: {e}")
+    st.subheader("Stored signal history")
+    hist=history(100)
+    if hist.empty: st.caption("No signals stored yet.")
+    else: st.dataframe(hist,use_container_width=True)
 
-elif page == "Strategy settings":
-    st.markdown("### Strategy configuration")
-    st.info("These settings mirror the inputs in HTF_LTF_Bias_v9. The full Python state machine is the next implementation stage.")
-    c1,c2=st.columns(2)
-    with c1:
-        st.selectbox("30m bias model",["Weekly / Daily","Daily / H4"])
-        st.number_input("Pivot left bars",1,20,1)
-        st.number_input("Pivot right bars",1,20,1)
-        st.number_input("Scan last N chart bars",1,500,30)
-        st.number_input("Maximum candles after sweep for CISD",1,20,6)
-    with c2:
-        st.checkbox("Require CISD body at least 40%",True)
-        st.number_input("SL buffer (price)",min_value=0.0,value=0.0,format="%.5f")
-        st.selectbox("Target multiple",["1R","1.5R","2R","3R"],index=2)
-        st.checkbox("Use New York clock",False)
-        st.checkbox("New York checks London only",True)
-    st.markdown("#### Porting / validation checklist")
-    for task in [
-        "Confirmed HTF candle handling and no-lookahead parity",
-        "Pivots with the exact left/right confirmation delay",
-        "BOS levels, locked legs, invalidation and opposite-BOS flip",
-        "M30 W/D1 and D1/H4 routing; H2 D1/H4 routing",
-        "Session clock, session levels and CISD state",
-        "Signal-by-signal timestamp and price comparison with TradingView",
-        "Only after parity: backtest metrics and Telegram live signal dispatch",
-    ]:
-        st.checkbox(task,value=False,disabled=True)
+elif page=="Strategy settings":
+    st.subheader("Strategy settings")
+    st.write("The bias selector in the sidebar switches between the two source-indicator models.")
+    st.markdown(f"**Active bias model:** `{bias_model}`")
+    st.markdown("**Pine defaults currently mirrored:** pivot left/right 1/1 · scan 30 · max CISD 6 · body filter 40% · SL buffer 0 · target 2R · IST sessions · New York checks London only")
+    st.markdown("**Session map**")
+    st.write("IST: Asia 04:30–11:30 · London 11:30–18:30 · New York 18:30–01:30. NY clock mode: Asia 19:00–02:00 · London 02:00–09:00 · New York 09:00–16:00.")
+    st.warning("This is an initial Python port of the 30m CISD workflow, not yet certified bar-for-bar against TradingView. Confirm timestamps and levels against the Pine indicator before relying on alerts.")
 
 st.divider()
-st.caption("Eagle Trading Terminal · Research only · No brokerage orders are placed.")
+loaded=st.session_state.get("loaded_at")
+st.caption(f"Eagle Trading Terminal · Research only · No brokerage orders · Last data load: {loaded if loaded is not None else 'not loaded'}")
