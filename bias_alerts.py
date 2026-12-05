@@ -17,7 +17,7 @@ import bias_engine as be
 # ============================== SETTINGS =====================================
 ENTRY_TFS = ["30m", "15m"]                      # session entry timeframe: ["30m"], ["15m"] or ["30m", "15m"]
 BIAS_SOURCES = ["WD", "DH4"]             # "WD" = Weekly/Daily bias, "DH4" = Daily/H4 bias (both = more signals)
-#KINDS = {"SESSION", "H4", "H2"}          # remove one to stop those alerts
+KINDS = {"SESSION"}          # remove one to stop those alerts "SESSION", "H4", "H2"
 #RR = 2.0                                 # target shown in the message (x SL distance)
 MAX_CISD = {"30m": 6, "15m": 12}         # max candles after the sweep for the CISD (12 x 15m = same 3 hours)
 RECENT = {"30m": 2, "15m": 3, "2h": 2, "4h": 2}   # only alert for events from the last N closed bars of that timeframe
