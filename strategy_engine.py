@@ -152,6 +152,16 @@ def _completed_only(df: pd.DataFrame, interval_minutes=30):
     return d.loc[d.index + pd.Timedelta(minutes=interval_minutes) <= now]
 
 
+def _safe_int(value, default=0):
+    """Convert nullable pandas/numpy values without raising on NaN/None."""
+    try:
+        if pd.isna(value):
+            return default
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def run_cisd(m30: pd.DataFrame, bias_bars: pd.DataFrame, config: EngineConfig):
     d=_completed_only(m30,30)
     if d.empty: return pd.DataFrame(), {"status":"No completed 30m candles", "bias":"NONE"}
@@ -162,7 +172,12 @@ def run_cisd(m30: pd.DataFrame, bias_bars: pd.DataFrame, config: EngineConfig):
     b=bias.reindex(d.index,method="ffill") if not bias.empty else pd.DataFrame(index=d.index)
     out=d.copy()
     for col in ["dir","state","source","source_time","bos_level","invalidation"]:
-        out[col]=b[col] if col in b else (0 if col in ("dir","state") else None)
+        out[col] = b[col] if col in b else (0 if col in ("dir", "state") else None)
+    # reindex/ffill can leave NaN before the first completed HTF bias bar.
+    # Treat that interval as neutral bias, not as a fatal conversion error.
+    out["dir"] = pd.to_numeric(out["dir"], errors="coerce").fillna(0).astype(int)
+    out["state"] = pd.to_numeric(out["state"], errors="coerce").fillna(0).astype(int)
+    out["source"] = out["source"].fillna("None")
     # Session high/low ranges. Keep completed range values, reset at each session open.
     sess=[]; aH=aL=lH=lL=nH=nL=np.nan
     for ts,row in out.iterrows():
@@ -209,8 +224,10 @@ def run_cisd(m30: pd.DataFrame, bias_bars: pd.DataFrame, config: EngineConfig):
         po,pc=(map(float,(out.iloc[i-1]["open"],out.iloc[i-1]["close"])) if i else (np.nan,np.nan))
         if c>o and (i==0 or pc<=po or np.isnan(bull_run_open)): bull_run_open=o
         if c<o and (i==0 or pc>=po or np.isnan(bear_run_open)): bear_run_open=o
-        allow_sell=int(row.dir)==-1 and int(row.state)==2
-        allow_buy=int(row.dir)==1 and int(row.state)==2
+        row_dir = _safe_int(row.get("dir", 0))
+        row_state = _safe_int(row.get("state", 0))
+        allow_sell = row_dir == -1 and row_state == 2
+        allow_buy = row_dir == 1 and row_state == 2
         rh,rl=row.ref_high,row.ref_low; sn=row.session
         solid=(not config.require_body) or (h>l and abs(c-o)/(h-l)>=0.4)
         sig=None
@@ -235,6 +252,7 @@ def run_cisd(m30: pd.DataFrame, bias_bars: pd.DataFrame, config: EngineConfig):
         signals.append(sig); statuses.append("BUY signal" if sig and sig["side"]=="BUY" else "SELL signal" if sig else "Armed — waiting for CISD" if armS or armB else "Waiting for session sweep" if allow_sell or allow_buy else "Waiting for confirmed HTF bias")
     out["signal"]=signals; out["status"]=statuses
     latest=out.iloc[-1]
-    bias_txt="BEARISH" if int(latest.dir)==-1 else "BULLISH" if int(latest.dir)==1 else "NONE"
+    latest_dir = _safe_int(latest.get("dir", 0))
+    bias_txt="BEARISH" if latest_dir == -1 else "BULLISH" if latest_dir == 1 else "NONE"
     return out,{"status":latest.status,"bias":bias_txt,"source":latest.source,"session":latest.session,"model":config.bias_model,"last_closed":out.index[-1]}
 
