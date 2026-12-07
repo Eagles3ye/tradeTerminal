@@ -88,8 +88,6 @@ with st.sidebar:
                          help="6 x 30m = 12 x 15m = 3 hours.")
     req_body = st.checkbox("CISD candle body at least 40%", True)
     sl_buf = st.number_input("SL buffer (price)", 0.0, 1000.0, 0.0, format="%.5f")
-    show_sess_inv = st.checkbox("7H session 50% invalidation lines", True)
-    sess_inv_filter = st.checkbox("Entries only while the 7H 50% setup is valid", False)
     show_tp = st.checkbox("Show target", False)
     rr = st.number_input("Target (x SL distance)", 0.5, 20.0, 2.0, 0.5)
     tz = st.selectbox("Display timezone", TZS, index=0)
@@ -97,7 +95,7 @@ with st.sidebar:
 P = be.Params(left=int(left), right=int(right), scan_bars=int(scan), show_labels=show_labels, show_lines=show_lines,
               show_bos=show_bos, show_inv=show_inv, show_wick=show_wick, show_body=show_body, show_entry=show_entry,
               show_sess=show_sess, show_box=show_box, use_wd=bias_src == "Weekly / Daily", ny_clock=ny_clock,
-              lon_only=lon_only, max_cisd=int(max_cisd), req_body=req_body, sl_buf=float(sl_buf), show_tp=show_tp, show_sess_inv=show_sess_inv, sess_inv_filter=sess_inv_filter,
+              lon_only=lon_only, max_cisd=int(max_cisd), req_body=req_body, sl_buf=float(sl_buf), show_tp=show_tp,
               rr=float(rr), tz=tz)
 
 try:
