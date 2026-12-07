@@ -6,7 +6,7 @@
     python alert_job.py --test-telegram send one test message
 
 Environment: TWELVE_KEY (forex), TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
-What is detected / sent is configured in bias_alerts.py (PARAMS, KINDS, RR).
+What is detected / sent is configured in bias_alerts.py (PARAMS, KINDS, ENTRY_TFS, BIAS_SOURCES).
 """
 from __future__ import annotations
 
