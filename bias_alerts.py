@@ -17,11 +17,11 @@ import bias_engine as be
 # ============================== SETTINGS =====================================
 ENTRY_TFS = ["30m", "15m"]                      # session entry timeframe: ["30m"], ["15m"] or ["30m", "15m"]
 BIAS_SOURCES = ["WD", "DH4"]             # "WD" = Weekly/Daily bias, "DH4" = Daily/H4 bias (both = more signals)
-KINDS = {"SESSION"}          # remove one to stop those alerts "SESSION", "H4", "H2"
-#RR = 2.0                                 # target shown in the message (x SL distance)
+KINDS = {"SESSION", "H4", "H2"}          # remove one to stop those alerts
 MAX_CISD = {"30m": 6, "15m": 12}         # max candles after the sweep for the CISD (12 x 15m = same 3 hours)
 RECENT = {"30m": 2, "15m": 3, "2h": 2, "4h": 2}   # only alert for events from the last N closed bars of that timeframe
-PARAMS = be.Params(scan_bars=30)         # other indicator inputs = Pine defaults
+PARAMS = be.Params(scan_bars=30,         # other indicator inputs = Pine defaults
+                   sess_inv_filter=False)  # True = session entries only while the matching 7H 50% setup line is still valid
 # ==============================================================================
 
 BIAS_NAME = {"WD": "Weekly / Daily", "DH4": "Daily / H4"}
@@ -78,11 +78,7 @@ def build_message(ev: dict, name: str, pip: float, crypto: bool, fmt) -> str:
     buy = ev["dir"] == "BUY"
     entry, sl = ev["entry"], ev["sl"]
     risk = abs(entry - sl)
-    tp = entry + RR * risk if buy else entry - RR * risk
-    if crypto:
-        sl_txt, tp_txt = f"-{risk / entry * 100:.2f}%", f"+{RR * risk / entry * 100:.2f}%"
-    else:
-        sl_txt, tp_txt = f"-{risk / pip:.0f} pips", f"+{RR * risk / pip:.0f} pips"
+    sl_txt = f"-{risk / entry * 100:.2f}%" if crypto else f"-{risk / pip:.0f} pips"
     tfu = ev["tf"].upper().replace("30M", "M30").replace("15M", "M15").replace("2H", "H2").replace("4H", "H4")
     head = {"SESSION": f"{tfu} session sweep + CISD", "H4": "H4 sweep entry", "H2": "H2 sweep entry"}[ev["alert_kind"]]
     lines = [("🟢 " if buy else "🔴 ") + f"{ev['dir']} — {name}", head, ""]
@@ -93,10 +89,15 @@ def build_message(ev: dict, name: str, pip: float, crypto: bool, fmt) -> str:
         lines.append(f"{BIAS_NAME[b]}: {src} · BOS {fmt(lvl)} · Invalid {fmt(inv)}")
     if ev["alert_kind"] == "SESSION":
         lines.append(f"Profile : {ev['prof']}")
+        nm, lvl, d, alive = ev["sess_inv"]
+        if nm and d:
+            lines.append(f"7H 50% line : {nm} {fmt(lvl)} ({'Buy' if d == 1 else 'Sell'} setup) "
+                         f"{'valid' if alive else 'INVALIDATED'}")
+        else:
+            lines.append("7H 50% line : none yet")
         lines.append(f"{tfu} : CISD entry : {fmt(entry)}")
     else:
         lines.append(f"Swept {'low' if buy else 'high'} : {fmt(ev['sweep_level'])}")
         lines.append(f"{ev['alert_kind']} close (entry ref) : {fmt(entry)}")
     lines.append(f"SL : {fmt(sl)} ({sl_txt}, sweep extreme)")
-    lines.append(f"Take Profit : {fmt(tp)} ({tp_txt}, {RR:g}R)")
     return "\n".join(lines)
