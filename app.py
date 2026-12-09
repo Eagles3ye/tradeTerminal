@@ -88,6 +88,8 @@ with st.sidebar:
                          help="6 x 30m = 12 x 15m = 3 hours.")
     req_body = st.checkbox("CISD candle body at least 40%", True)
     sl_buf = st.number_input("SL buffer (price)", 0.0, 1000.0, 0.0, format="%.5f")
+    show_sess_inv = st.checkbox("7H session 50% invalidation lines", True)
+    hide_invalid = st.checkbox("Hide setups whose 7H 50% line is invalidated", True)
     show_tp = st.checkbox("Show target", False)
     rr = st.number_input("Target (x SL distance)", 0.5, 20.0, 2.0, 0.5)
     tz = st.selectbox("Display timezone", TZS, index=0)
@@ -95,7 +97,7 @@ with st.sidebar:
 P = be.Params(left=int(left), right=int(right), scan_bars=int(scan), show_labels=show_labels, show_lines=show_lines,
               show_bos=show_bos, show_inv=show_inv, show_wick=show_wick, show_body=show_body, show_entry=show_entry,
               show_sess=show_sess, show_box=show_box, use_wd=bias_src == "Weekly / Daily", ny_clock=ny_clock,
-              lon_only=lon_only, max_cisd=int(max_cisd), req_body=req_body, sl_buf=float(sl_buf), show_tp=show_tp,
+              lon_only=lon_only, max_cisd=int(max_cisd), req_body=req_body, sl_buf=float(sl_buf), show_tp=show_tp, show_sess_inv=show_sess_inv, hide_invalid=hide_invalid,
               rr=float(rr), tz=tz)
 
 try:
@@ -196,11 +198,12 @@ fig.update_yaxes(range=[lo_ - pad, hi_ + pad], row=1, col=1)
 
 # ---------------------------------------------------------------- dashboard above the chart
 cards = "".join(
-    f'<div class="card"><div class="lbl">{ui.esc(k)}</div><div class="val" style="color:{COL[c]}">{ui.esc(v)}</div></div>'
+    f'<div class="card"><div class="lbl">{ui.esc(k)}</div><div class="val" style="color:{COL[c]}">{ui.esc(v).replace(chr(10), "<br>")}</div></div>'
     for k, v, c in R.table)
 st.markdown(f'<div class="grid">{cards}</div>', unsafe_allow_html=True)
-if R.entries:
-    e = R.entries[-1]
+valid_entries = [x for x in R.entries if x.get("valid", True)]
+if valid_entries:
+    e = valid_entries[-1]
     ago = _ago(now, T[e["i"]] + step)
     col = COL["bull"] if "BUY" in e["kind"] else COL["bear"]
     st.markdown(f'<div class="grid3"><div class="card live"><div class="lbl">Latest entry signal</div>'
