@@ -1,6 +1,8 @@
 """Telegram alerts for the "HTF Sweep/Rejection + LTF BOS Bias" indicator (see bias_engine.py).
 
-Entry signals (same as the Pine alertconditions):
+Entry signals (same as the Pine alertconditions). Session entries are sent only while their 7H 50% setup
+is valid; every new session is evaluated on its own.
+
   SESSION : 7H session sweep + CISD on 30m and/or 15m (needs a confirmed bias)  -> entry = CISD candle close,
             SL = sweep extreme.  Checked with BOTH bias sources (Weekly/Daily and Daily/H4); if both agree on the
             same entry you get ONE message that lists both.
@@ -15,13 +17,12 @@ import pandas as pd
 import bias_engine as be
 
 # ============================== SETTINGS =====================================
-ENTRY_TFS = ["30m", "15m"]                      # session entry timeframe: ["30m"], ["15m"] or ["30m", "15m"]
+ENTRY_TFS = ["30m"]                      # session entry timeframe: ["30m"], ["15m"] or ["30m", "15m"]
 BIAS_SOURCES = ["WD", "DH4"]             # "WD" = Weekly/Daily bias, "DH4" = Daily/H4 bias (both = more signals)
 KINDS = {"SESSION", "H4", "H2"}          # remove one to stop those alerts
 MAX_CISD = {"30m": 6, "15m": 12}         # max candles after the sweep for the CISD (12 x 15m = same 3 hours)
 RECENT = {"30m": 2, "15m": 3, "2h": 2, "4h": 2}   # only alert for events from the last N closed bars of that timeframe
-PARAMS = be.Params(scan_bars=30,         # other indicator inputs = Pine defaults
-                   sess_inv_filter=False)  # True = session entries only while the matching 7H 50% setup line is still valid
+PARAMS = be.Params(scan_bars=30)         # other indicator inputs = Pine defaults
 # ==============================================================================
 
 BIAS_NAME = {"WD": "Weekly / Daily", "DH4": "Daily / H4"}
@@ -48,6 +49,8 @@ def events(bases: dict, frames: dict, recent_only: bool = True) -> list[dict]:
                 R = be.run(df, tf, f, P)
                 for e in R.entries:
                     if not e["kind"].startswith("SESSION") or not _recent(e, len(df), tf, recent_only):
+                        continue
+                    if not e["valid"]:                 # 7H 50% setup invalidated -> no alert
                         continue
                     k = (tf, e["dir"], e["i"], round(e["sl"], 8))
                     m = merged.setdefault(k, dict(e, alert_kind="SESSION", biases=[],
@@ -89,12 +92,8 @@ def build_message(ev: dict, name: str, pip: float, crypto: bool, fmt) -> str:
         lines.append(f"{BIAS_NAME[b]}: {src} · BOS {fmt(lvl)} · Invalid {fmt(inv)}")
     if ev["alert_kind"] == "SESSION":
         lines.append(f"Profile : {ev['prof']}")
-        nm, lvl, d, alive = ev["sess_inv"]
-        if nm and d:
-            lines.append(f"7H 50% line : {nm} {fmt(lvl)} ({'Buy' if d == 1 else 'Sell'} setup) "
-                         f"{'valid' if alive else 'INVALIDATED'}")
-        else:
-            lines.append("7H 50% line : none yet")
+        nm, lvl, d, _ = ev["sess_inv"]
+        lines.append(f"7H setup : VALID ({nm} 50% line {fmt(lvl)})")
         lines.append(f"{tfu} : CISD entry : {fmt(entry)}")
     else:
         lines.append(f"Swept {'low' if buy else 'high'} : {fmt(ev['sweep_level'])}")
