@@ -47,7 +47,7 @@ class Params:
     req_body: bool = True
     sl_buf: float = 0.0
     show_sess_inv: bool = True     # 7H session 50% invalidation lines (from the 7H Session Profile script)
-    sess_inv_filter: bool = False  # True: session entries only while the matching 50% setup is still valid
+    hide_invalid: bool = True      # remove the Sweep/CISD drawings of setups whose 7H 50% line was invalidated
     show_tp: bool = False
     rr: float = 2.0
     tz: str = "Asia/Kolkata"       # display timezone for the table date
@@ -347,6 +347,9 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
     inv_lvl, inv_dir, inv_alive, inv_name = NAN, 0, False, ""
     inv_lines, inv_lbls = [], []
     cur_inv = None
+    today_start = 0
+    sw_lbl_S = sw_lbl_B = None
+    sess_entries = []
     boxOk = P.show_box and tf in SESSION_TFS
     bullRun = bearRun = NAN
     armS = armB = False
@@ -488,7 +491,7 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
                 if (inv_dir == 1 and c[n] < inv_lvl) or (inv_dir == -1 and c[n] > inv_lvl):
                     inv_alive = False
                     if cur_inv is not None:
-                        cur_inv["color"], cur_inv["dash"] = "#787b86", "dash"
+                        cur_inv["color"], cur_inv["dash"], cur_inv["broken"] = "#787b86", "dash", True
                         cur_lbl["color"] = "#787b86"
                         cur_lbl["text"] = f"{inv_name} 50%<br>{'Buy' if inv_dir == 1 else 'Sell'} Setup Invalidated"
 
@@ -503,25 +506,23 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
         elif c[n] < o[n]:
             bearRun = o[n]
         allowS, allowB = stt[n] == 2 and dr[n] == -1, stt[n] == 2 and dr[n] == 1
-        if P.sess_inv_filter:                    # optional: also need the matching 7H 50% setup to be valid
-            allowS = allowS and inv_alive and inv_dir == -1
-            allowB = allowB and inv_alive and inv_dir == 1
         solid = (not P.req_body) or (h[n] > l[n] and abs(c[n] - o[n]) / (h[n] - l[n]) >= 0.4)
         sessProf = ("Asia reversal" if inA[n] else "London reversal" if inL[n]
                     else "New York reversal" if inN[n] else "Off-session")
         if newA:
             lastProf = "none yet"
+            today_start = n
         if tf in SESSION_TFS and P.show_sess:
             if allowS and not isn(refH) and h[n] > refH and c[n] < refH:
                 armS, profS, swS, extS = True, sessProf, n, h[n]
                 cisdS = o[n] if c[n] > o[n] else (l[n] if isn(bullRun) else bullRun)
-                bias_lbls.append(dict(x=T[n], y=h[n], text="Sweep", color="#f23645", bg="rgba(242,54,69,0.2)",
-                                      up=False, size=9))
+                sw_lbl_S = dict(x=T[n], y=h[n], text="Sweep", color="#f23645", bg="rgba(242,54,69,0.2)", up=False, size=9)
+                bias_lbls.append(sw_lbl_S)
             if allowB and not isn(refL) and l[n] < refL and c[n] > refL:
                 armB, profB, swB, extB = True, sessProf, n, l[n]
                 cisdB = o[n] if c[n] < o[n] else (h[n] if isn(bearRun) else bearRun)
-                bias_lbls.append(dict(x=T[n], y=l[n], text="Sweep", color="#089981", bg="rgba(8,153,129,0.2)",
-                                      up=True, size=9))
+                sw_lbl_B = dict(x=T[n], y=l[n], text="Sweep", color="#089981", bg="rgba(8,153,129,0.2)", up=True, size=9)
+                bias_lbls.append(sw_lbl_B)
             if armS:
                 extS = max(extS, h[n])
                 if n - swS > P.max_cisd or not allowS:
@@ -537,12 +538,16 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
                 txt = f"SELL - {profS}<br>Entry: {c[n]:.5g}<br>SL: {sl:.5g}"
                 if P.show_tp:
                     txt += f"<br>TP: {c[n] - P.rr * (sl - c[n]):.5g}"
-                bias_lines.append(dict(x0=T[swS], x1=T[n], y=cisdS, color="#f23645", dash="solid", width=2))
-                bias_lines.append(dict(x0=T[swS], x1=X(n + 3), y=sl, color="#f23645", dash="dot", width=1))
-                bias_lbls.append(dict(x=T[n], y=h[n], text=txt, color="#fff", bg="#f23645", up=False, size=10))
-                R.entries.append(dict(i=n, time=T[n], kind="SESSION SELL", text=f"{tf} CISD sell · {profS} · entry {c[n]:.5g} · SL {sl:.5g}", dir="SELL",
+                o1 = dict(x0=T[swS], x1=T[n], y=cisdS, color="#f23645", dash="solid", width=2)
+                o2 = dict(x0=T[swS], x1=X(n + 3), y=sl, color="#f23645", dash="dot", width=1)
+                o3 = dict(x=T[n], y=h[n], text=txt, color="#fff", bg="#f23645", up=False, size=10)
+                bias_lines += [o1, o2]
+                bias_lbls.append(o3)
+                sess_entries.append(dict(i=n, time=T[n], kind="SESSION SELL", text=f"{tf} CISD sell · {profS} · entry {c[n]:.5g} · SL {sl:.5g}", dir="SELL",
                                       entry=float(c[n]), sl=float(sl), prof=profS, tf=tf,
                                       sess_inv=(inv_name, float(inv_lvl) if not isn(inv_lvl) else NAN, inv_dir, inv_alive),
+                                      valid0=bool(inv_alive and inv_dir == -1 and cur_inv is not None), inv_ref=cur_inv,
+                                      objs=[sw_lbl_S, o1, o2, o3],
                                       bias=(str(src[n]), float(uL[n]), float(uI[n]), srcT[n])))
             if armB and n > swB and c[n] > cisdB and c[n] > o[n] and solid:
                 armB = False
@@ -551,13 +556,31 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
                 txt = f"BUY - {profB}<br>Entry: {c[n]:.5g}<br>SL: {sl:.5g}"
                 if P.show_tp:
                     txt += f"<br>TP: {c[n] + P.rr * (c[n] - sl):.5g}"
-                bias_lines.append(dict(x0=T[swB], x1=T[n], y=cisdB, color="#089981", dash="solid", width=2))
-                bias_lines.append(dict(x0=T[swB], x1=X(n + 3), y=sl, color="#089981", dash="dot", width=1))
-                bias_lbls.append(dict(x=T[n], y=l[n], text=txt, color="#fff", bg="#089981", up=True, size=10))
-                R.entries.append(dict(i=n, time=T[n], kind="SESSION BUY", text=f"{tf} CISD buy · {profB} · entry {c[n]:.5g} · SL {sl:.5g}", dir="BUY",
+                o1 = dict(x0=T[swB], x1=T[n], y=cisdB, color="#089981", dash="solid", width=2)
+                o2 = dict(x0=T[swB], x1=X(n + 3), y=sl, color="#089981", dash="dot", width=1)
+                o3 = dict(x=T[n], y=l[n], text=txt, color="#fff", bg="#089981", up=True, size=10)
+                bias_lines += [o1, o2]
+                bias_lbls.append(o3)
+                sess_entries.append(dict(i=n, time=T[n], kind="SESSION BUY", text=f"{tf} CISD buy · {profB} · entry {c[n]:.5g} · SL {sl:.5g}", dir="BUY",
                                       entry=float(c[n]), sl=float(sl), prof=profB, tf=tf,
                                       sess_inv=(inv_name, float(inv_lvl) if not isn(inv_lvl) else NAN, inv_dir, inv_alive),
+                                      valid0=bool(inv_alive and inv_dir == 1 and cur_inv is not None), inv_ref=cur_inv,
+                                      objs=[sw_lbl_B, o1, o2, o3],
                                       bias=(str(src[n]), float(uL[n]), float(uI[n]), srcT[n])))
+
+    # --- final validity of every session entry (dynamic: the 7H 50% line may break after the entry)
+    drop = set()
+    for e in sess_entries:
+        ref = e.pop("inv_ref")
+        e["valid"] = bool(e.pop("valid0") and not (ref or {}).get("broken", False))
+        objs = e.pop("objs")
+        if P.hide_invalid and not e["valid"]:
+            drop |= {id(o) for o in objs if o is not None}
+        R.entries.append(e)
+    R.entries.sort(key=lambda x: x["i"])
+    if drop:
+        bias_lines[:] = [x for x in bias_lines if id(x) not in drop]
+        bias_lbls[:] = [x for x in bias_lbls if id(x) not in drop]
 
     R.lines = bias_lines + (inv_lines if P.show_sess_inv else [])
     R.labels = htf_lbl + bias_lbls + (inv_lbls if P.show_sess_inv else [])
@@ -585,6 +608,20 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
             "30m": "W / D1 (30m entry)" if P.use_wd else "D1 / H4 (30m entry)", "2h": "D1 / H4 (H2 entry)",
             "4h": "D1 / H4", "1d": "W / D1"}[tf]
     fmtp = lambda v: "-" if isn(v) else (f"{v:,.2f}" if abs(v) >= 1000 else f"{v:.3f}" if abs(v) >= 10 else f"{v:.5f}")
+    # "Profile today": every session setup since the last Asia open, with live validity
+    today_lines = []
+    if tf in SESSION_TFS and P.show_sess:
+        for e in R.entries:
+            if e["kind"].startswith("SESSION") and e["i"] >= today_start:
+                tm = (e["time"] + step_c).tz_convert(P.tz).strftime("%H:%M")
+                today_lines.append(f"{e['prof'].replace(' reversal', '').upper()} · {e['dir']} entry {fmtp(e['entry'])} "
+                                   f"({tm}) · {'VALID' if e['valid'] else 'INVALIDATED'}")
+        for nm, arm, sw, dn in (("SELL", armS, swS, -1), ("BUY", armB, swB, 1)):
+            if arm and sw is not None and stt[last] == 2:
+                today_lines.append(f"{(profS if dn == -1 else profB).replace(' reversal', '').upper()} · {nm} sweep · waiting for CISD")
+    se = [e for e in R.entries if e["kind"].startswith("SESSION") and e["i"] >= today_start]
+    today_txt = "\n".join(today_lines) if today_lines else ("-" if tf not in SESSION_TFS or not P.show_sess else "none yet")
+    today_col = ("dim" if not se or not se[-1]["valid"] else "bull" if se[-1]["dir"] == "BUY" else "bear")
     R.table = [
         ("HTF source", str(src[last]), "dim"),
         ("HTF date", "-" if isn(srcT[last]) else to_ts(srcT[last]).tz_convert(P.tz).strftime("%Y-%m-%d"), "dim"),
@@ -594,10 +631,7 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
         ("HTF / LTF", pair, "dim"),
         ("Session entry", "Off" if not P.show_sess else "Use 30m / 15m" if tf not in SESSION_TFS else "SELL only" if (s_ == 2 and d_ == -1)
          else "BUY only" if (s_ == 2 and d_ == 1) else "Waiting for bias", "dim"),
-        ("Profile today", lastProf if tf in SESSION_TFS and P.show_sess else "-", "dim"),
-        ("7H 50% line", "-" if (tf not in SESSION_TFS or isn(inv_lvl)) else
-         f"{inv_name} {fmtp(inv_lvl)} · {'Buy' if inv_dir == 1 else 'Sell'} setup" + ("" if inv_alive else " INVALIDATED"),
-         "dim" if (tf not in SESSION_TFS or isn(inv_lvl)) else ("eq" if inv_alive else "bear")),
+        ("Profile today", today_txt, today_col),
     ]
     R.info = dict(dir=d_, state=s_, n=N)
     return R
