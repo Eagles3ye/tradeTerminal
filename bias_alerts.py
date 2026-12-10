@@ -1,7 +1,7 @@
 """Telegram alerts for the "HTF Sweep/Rejection + LTF BOS Bias" indicator (see bias_engine.py).
 
-Entry signals (same as the Pine alertconditions). Session entries are sent only while their 7H 50% setup
-is valid; every new session is evaluated on its own.
+Entry signals (same as the Pine alertconditions). A session entry is dropped only if the previous session's 50% line
+IN THE SAME DIRECTION (Buy line for buys, Sell line for sells) is broken; every new session is evaluated on its own.
 
   SESSION : 7H session sweep + CISD on 30m and/or 15m (needs a confirmed bias)  -> entry = CISD candle close,
             SL = sweep extreme.  Checked with BOTH bias sources (Weekly/Daily and Daily/H4); if both agree on the
@@ -22,7 +22,8 @@ BIAS_SOURCES = ["WD", "DH4"]             # "WD" = Weekly/Daily bias, "DH4" = Dai
 KINDS = {"SESSION", "H4", "H2"}          # remove one to stop those alerts
 MAX_CISD = {"30m": 6, "15m": 12}         # max candles after the sweep for the CISD (12 x 15m = same 3 hours)
 RECENT = {"30m": 2, "15m": 3, "2h": 2, "4h": 2}   # only alert for events from the last N closed bars of that timeframe
-PARAMS = be.Params(scan_bars=30)         # other indicator inputs = Pine defaults
+PARAMS = be.Params(scan_bars=30,         # other indicator inputs = Pine defaults
+                   check_validity=True)  # False = ignore the 7H 50% lines: every bias + sweep + CISD entry is sent
 # ==============================================================================
 
 BIAS_NAME = {"WD": "Weekly / Daily", "DH4": "Daily / H4"}
@@ -93,7 +94,12 @@ def build_message(ev: dict, name: str, pip: float, crypto: bool, fmt) -> str:
     if ev["alert_kind"] == "SESSION":
         lines.append(f"Profile : {ev['prof']}")
         nm, lvl, d, _ = ev["sess_inv"]
-        lines.append(f"7H setup : VALID ({nm} 50% line {fmt(lvl)})")
+        if not nm or not d:
+            lines.append("7H setup : VALID")
+        elif ev["match"]:
+            lines.append(f"7H setup : VALID ({nm} {'Buy' if d == 1 else 'Sell'} 50% line {fmt(lvl)} intact)")
+        else:
+            lines.append(f"7H setup : VALID (reversal of {nm} {'bullish' if d == 1 else 'bearish'} session)")
         lines.append(f"{tfu} : CISD entry : {fmt(entry)}")
     else:
         lines.append(f"Swept {'low' if buy else 'high'} : {fmt(ev['sweep_level'])}")
