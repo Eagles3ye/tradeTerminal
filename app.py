@@ -16,7 +16,7 @@ from ui import BG, COL, GRID
 st.set_page_config(page_title="HTF Bias", page_icon="🧭", layout="wide", initial_sidebar_state="collapsed")
 st.markdown(ui.CSS, unsafe_allow_html=True)
 
-TFS = ["15m", "30m", "2h", "4h", "1d"]
+TFS = ["15m", "30m", "2h", "4h", "1d", "1w", "1M"]
 TZS = ["Asia/Kolkata", "Asia/Dubai", "America/New_York", "UTC", "Europe/London", "Asia/Tokyo"]
 MARKETS = ["twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "PAXGUSDT", "BTCUSDT", "ETHUSDT", "Custom…"]
 BOXC = {"ASIA": "#787b86", "LONDON": "#2962ff", "NEW YORK": "#089981"}
@@ -103,8 +103,11 @@ P = be.Params(left=int(left), right=int(right), scan_bars=int(scan), show_labels
 
 try:
     with st.spinner("Loading candles…"):
-        raw = load(symbol, interval, n_bars)
+        n_chart = min(n_bars, 400) if interval == "1w" else min(n_bars, 150) if interval == "1M" else n_bars
+        raw = load(symbol, interval, n_chart)
         frames_raw = {"4h": ("4h", 1500), "1d": ("1d", 1500), "1w": ("1w", 600)}
+        if interval in ("1w", "1M"):
+            frames_raw["1M"] = ("1M", 150)
         frames = {k: (raw if tf == interval else load_htf(symbol, tf, lim)) for k, (tf, lim) in frames_raw.items()}
 except vd.DataError as e:
     st.error(str(e))
@@ -112,12 +115,14 @@ except vd.DataError as e:
 
 now = pd.Timestamp.now(tz="UTC")
 chart = drop_forming(raw, interval, now)                       # engine works on closed bars only (Pine isconfirmed)
-frames = {k: drop_forming(v, {"4h": "4h", "1d": "1d", "1w": "1w"}[k], now) for k, v in frames.items()}
+frames = {k: drop_forming(v, k, now) for k, v in frames.items()}
 if interval == "4h":
     frames["4h"] = chart
-if interval == "1d":
-    frames["1d"] = chart
-if len(chart) < 100 or min(len(v) for v in frames.values()) < 10:
+if interval in ("1d", "1w", "1M"):
+    frames[interval] = chart
+if "1M" in frames:
+    frames["3M"] = be.quarterly(frames["1M"])
+if len(chart) < (30 if interval in ("1w", "1M") else 100) or min(len(v) for v in frames.values()) < (4 if "3M" in frames else 10):
     st.warning("Not enough candles returned.")
     st.stop()
 
