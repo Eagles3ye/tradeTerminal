@@ -18,7 +18,7 @@ st.markdown(ui.CSS, unsafe_allow_html=True)
 
 TFS = ["15m", "30m", "2h", "4h", "1d", "1w", "1M"]
 TZS = ["Asia/Kolkata", "Asia/Dubai", "America/New_York", "UTC", "Europe/London", "Asia/Tokyo"]
-MARKETS = ["twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "PAXGUSDT", "BTCUSDT", "ETHUSDT", "Custom…"]
+MARKETS = ["twelve:XAU/USD", "twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "PAXGUSDT", "BTCUSDT", "ETHUSDT", "Custom…"]
 BOXC = {"ASIA": "#787b86", "LONDON": "#2962ff", "NEW YORK": "#089981"}
 DOTC = {"wick_hi": "#ff9800", "wick_lo": "#2962ff", "body_hi": "#9c27b0", "body_lo": "#089981"}
 
