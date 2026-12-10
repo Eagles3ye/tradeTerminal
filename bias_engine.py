@@ -47,6 +47,7 @@ class Params:
     req_body: bool = True
     sl_buf: float = 0.0
     show_sess_inv: bool = True     # 7H session 50% invalidation lines (from the 7H Session Profile script)
+    check_validity: bool = True    # False = ignore the 7H 50% lines completely (every bias + sweep + CISD entry is valid)
     hide_invalid: bool = True      # remove the Sweep/CISD drawings of setups whose 7H 50% line was invalidated
     show_tp: bool = False
     rr: float = 2.0
@@ -546,7 +547,7 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
                 sess_entries.append(dict(i=n, time=T[n], kind="SESSION SELL", text=f"{tf} CISD sell · {profS} · entry {c[n]:.5g} · SL {sl:.5g}", dir="SELL",
                                       entry=float(c[n]), sl=float(sl), prof=profS, tf=tf,
                                       sess_inv=(inv_name, float(inv_lvl) if not isn(inv_lvl) else NAN, inv_dir, inv_alive),
-                                      valid0=bool(inv_alive and inv_dir == -1 and cur_inv is not None), inv_ref=cur_inv,
+                                      match=bool(inv_dir == -1 and cur_inv is not None), valid0=bool(inv_alive or inv_dir != -1 or cur_inv is None), inv_ref=cur_inv,
                                       objs=[sw_lbl_S, o1, o2, o3],
                                       bias=(str(src[n]), float(uL[n]), float(uI[n]), srcT[n])))
             if armB and n > swB and c[n] > cisdB and c[n] > o[n] and solid:
@@ -564,7 +565,7 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
                 sess_entries.append(dict(i=n, time=T[n], kind="SESSION BUY", text=f"{tf} CISD buy · {profB} · entry {c[n]:.5g} · SL {sl:.5g}", dir="BUY",
                                       entry=float(c[n]), sl=float(sl), prof=profB, tf=tf,
                                       sess_inv=(inv_name, float(inv_lvl) if not isn(inv_lvl) else NAN, inv_dir, inv_alive),
-                                      valid0=bool(inv_alive and inv_dir == 1 and cur_inv is not None), inv_ref=cur_inv,
+                                      match=bool(inv_dir == 1 and cur_inv is not None), valid0=bool(inv_alive or inv_dir != 1 or cur_inv is None), inv_ref=cur_inv,
                                       objs=[sw_lbl_B, o1, o2, o3],
                                       bias=(str(src[n]), float(uL[n]), float(uI[n]), srcT[n])))
 
@@ -572,7 +573,9 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
     drop = set()
     for e in sess_entries:
         ref = e.pop("inv_ref")
-        e["valid"] = bool(e.pop("valid0") and not (ref or {}).get("broken", False))
+        e["valid"] = bool(e.pop("valid0") and not (e["match"] and (ref or {}).get("broken", False)))
+        if not P.check_validity:
+            e["valid"] = True
         objs = e.pop("objs")
         if P.hide_invalid and not e["valid"]:
             drop |= {id(o) for o in objs if o is not None}
@@ -615,7 +618,7 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
             if e["kind"].startswith("SESSION") and e["i"] >= today_start:
                 tm = (e["time"] + step_c).tz_convert(P.tz).strftime("%H:%M")
                 today_lines.append(f"{e['prof'].replace(' reversal', '').upper()} · {e['dir']} entry {fmtp(e['entry'])} "
-                                   f"({tm}) · {'VALID' if e['valid'] else 'INVALIDATED'}")
+                                   f"({tm}) · {'VALID' if e['valid'] else 'INVALIDATED (' + ('Buy' if e['dir'] == 'BUY' else 'Sell') + ' 50% line broken)'}")
         for nm, arm, sw, dn in (("SELL", armS, swS, -1), ("BUY", armB, swB, 1)):
             if arm and sw is not None and stt[last] == 2:
                 today_lines.append(f"{(profS if dn == -1 else profB).replace(' reversal', '').upper()} · {nm} sweep · waiting for CISD")
