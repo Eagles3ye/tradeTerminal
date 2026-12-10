@@ -3,7 +3,7 @@
 Closed bars only. `run(chart, tf, frames, P)` returns a `Result` with everything the Streamlit page draws
 (lines, labels, boxes, dots, A/V levels, table rows, entry events).
 
-Supported chart timeframes: 15m, 30m, 2h, 4h, 1d (the Pine script also supports 1w, which needs monthly candles).
+Supported chart timeframes: 15m, 30m, 2h, 4h, 1d, 1w, 1M (1M is an extension of the Pine script: monthly chart = Quarterly / Monthly).
 Mapping rules copied from Pine (request.security, lookahead_on + [1]): a chart bar only sees the values of the
 LAST COMPLETED higher-timeframe bar.
 """
@@ -17,9 +17,20 @@ import pandas as pd
 
 NAN = float("nan")
 STEP = {"15m": pd.Timedelta(minutes=15), "30m": pd.Timedelta(minutes=30), "2h": pd.Timedelta(hours=2), "4h": pd.Timedelta(hours=4),
-        "1d": pd.Timedelta(days=1), "1w": pd.Timedelta(days=7)}
-SUPPORTED = ["15m", "30m", "2h", "4h", "1d"]
+        "1d": pd.Timedelta(days=1), "1w": pd.Timedelta(days=7), "1M": pd.Timedelta(days=31)}
+SUPPORTED = ["15m", "30m", "2h", "4h", "1d", "1w", "1M"]
 SESSION_TFS = ("15m", "30m")          # timeframes that run the session sweep + CISD entry
+
+
+def quarterly(monthly: pd.DataFrame) -> pd.DataFrame:
+    """Quarterly candles built from CLOSED monthly candles (an unfinished quarter is dropped)."""
+    agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+    g = monthly.resample("QS")
+    out = g.agg(agg).dropna(subset=["open"])
+    cnt = g["close"].count().reindex(out.index)
+    out = out[cnt >= 3]
+    out.index = out.index.as_unit("ns")
+    return out
 
 
 def isn(x) -> bool:
@@ -304,12 +315,12 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
     inWin = np.arange(N) > N - 1 - P.scan_bars
 
     # chart-level HTF signal frame (marks, A/V lines) and BOS-engine configuration
-    htf_name = {"15m": "1w" if P.use_wd else "1d", "30m": "1w" if P.use_wd else "1d", "2h": "1d", "4h": "1d", "1d": "1w"}[tf]
+    htf_name = {"15m": "1w" if P.use_wd else "1d", "30m": "1w" if P.use_wd else "1d", "2h": "1d", "4h": "1d", "1d": "1w", "1w": "1M", "1M": "3M"}[tf]
     htf_df = frames[htf_name]
     S = mapped_sig(t, htf_df, L, Rr)
 
-    if tf in ("4h", "1d"):                       # engine runs on the chart bars
-        run_df, tf_df, direct = chart, frames["1d" if tf == "4h" else "1w"], True
+    if tf in ("4h", "1d", "1w", "1M"):           # engine runs on the chart bars
+        run_df, tf_df, direct = chart, frames[{"4h": "1d", "1d": "1w", "1w": "1M", "1M": "3M"}[tf]], True
         run_step = step_c
     else:                                        # 2h / 30m: engine on a bigger bar, then [1]-mapped
         run_name, tf_name = ("1d", "1w") if (tf in SESSION_TFS and P.use_wd) else ("4h", "1d")
@@ -609,7 +620,7 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
     status = " (waiting BOS)" if s_ == 1 else " (confirmed)" if s_ == 2 else ""
     pair = {"15m": "W / D1 (15m entry)" if P.use_wd else "D1 / H4 (15m entry)",
             "30m": "W / D1 (30m entry)" if P.use_wd else "D1 / H4 (30m entry)", "2h": "D1 / H4 (H2 entry)",
-            "4h": "D1 / H4", "1d": "W / D1"}[tf]
+            "4h": "D1 / H4", "1d": "W / D1", "1w": "M / W", "1M": "Q / M"}[tf]
     fmtp = lambda v: "-" if isn(v) else (f"{v:,.2f}" if abs(v) >= 1000 else f"{v:.3f}" if abs(v) >= 10 else f"{v:.5f}")
     # "Profile today": every session setup since the last Asia open, with live validity
     today_lines = []
