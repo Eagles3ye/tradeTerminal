@@ -58,6 +58,11 @@ class Params:
     req_body: bool = True
     sl_buf: float = 0.0
     show_sess_inv: bool = True     # 7H session 50% invalidation lines (from the 7H Session Profile script)
+    show_cont: bool = True         # continuation entries: break of a swing -> pullback sweep -> CISD (bias already confirmed)
+    cont_mode: str = "break"       # "break": swing break -> pullback -> close above the last lower high (no sweep / CISD)
+                                   # "cisd": swing break -> pullback sweep -> CISD
+    cont_pivot: int = 2            # swing size (bars each side) used for the continuation entry
+    cont_window: int = 48          # bars after the break in which the pullback sweep must happen
     check_validity: bool = True    # False = ignore the 7H 50% lines completely (every bias + sweep + CISD entry is valid)
     hide_invalid: bool = True      # remove the Sweep/CISD drawings of setups whose 7H 50% line was invalidated
     show_tp: bool = False
@@ -360,6 +365,14 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
     inv_lines, inv_lbls = [], []
     cur_inv = None
     today_start = 0
+    cp = P.cont_pivot
+    cpH, cpL = pivot_high(h, cp, cp), pivot_low(l, cp, cp)
+    c_hi = c_lo = NAN
+    cst = {sg: dict(broke=False, brk=None, minor=NAN, minor_i=None, armed=False, sw=None, ext=NAN, lvl=NAN)
+           for sg in (1, -1)}
+    sess_hit = set()
+    cbs = {sg: dict(broke=False, brk=None, peak=NAN, peak_i=None, pb=False, pb_low=NAN, lh=NAN, lh_i=None)
+           for sg in (1, -1)}
     sw_lbl_S = sw_lbl_B = None
     sess_entries = []
     boxOk = P.show_box and tf in SESSION_TFS
@@ -555,6 +568,7 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
                 o3 = dict(x=T[n], y=h[n], text=txt, color="#fff", bg="#f23645", up=False, size=10)
                 bias_lines += [o1, o2]
                 bias_lbls.append(o3)
+                sess_hit.add(("SELL", n))
                 sess_entries.append(dict(i=n, time=T[n], kind="SESSION SELL", text=f"{tf} CISD sell · {profS} · entry {c[n]:.5g} · SL {sl:.5g}", dir="SELL",
                                       entry=float(c[n]), sl=float(sl), prof=profS, tf=tf,
                                       sess_inv=(inv_name, float(inv_lvl) if not isn(inv_lvl) else NAN, inv_dir, inv_alive),
@@ -573,12 +587,134 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
                 o3 = dict(x=T[n], y=l[n], text=txt, color="#fff", bg="#089981", up=True, size=10)
                 bias_lines += [o1, o2]
                 bias_lbls.append(o3)
+                sess_hit.add(("BUY", n))
                 sess_entries.append(dict(i=n, time=T[n], kind="SESSION BUY", text=f"{tf} CISD buy · {profB} · entry {c[n]:.5g} · SL {sl:.5g}", dir="BUY",
                                       entry=float(c[n]), sl=float(sl), prof=profB, tf=tf,
                                       sess_inv=(inv_name, float(inv_lvl) if not isn(inv_lvl) else NAN, inv_dir, inv_alive),
                                       match=bool(inv_dir == 1 and cur_inv is not None), valid0=bool(inv_alive or inv_dir != 1 or cur_inv is None), inv_ref=cur_inv,
                                       objs=[sw_lbl_B, o1, o2, o3],
                                       bias=(str(src[n]), float(uL[n]), float(uI[n]), srcT[n])))
+
+        # --- continuation entries (bias already confirmed): break of a swing -> pullback sweep -> CISD
+        if tf in SESSION_TFS and P.show_sess and P.show_cont and P.cont_mode == "cisd":
+            if not isn(cpH[n]):
+                c_hi = cpH[n]
+            if not isn(cpL[n]):
+                c_lo = cpL[n]
+            for sg in (1, -1):
+                CS = cst[sg]
+                if not (stt[n] == 2 and dr[n] == sg):
+                    CS.update(broke=False, armed=False)
+                    continue
+                swing = c_hi if sg == 1 else c_lo
+                if not CS["broke"]:
+                    if not isn(swing) and ((c[n] > swing) if sg == 1 else (c[n] < swing)):
+                        CS.update(broke=True, brk=n, minor=NAN, minor_i=None, armed=False)
+                        if sg == 1:
+                            c_hi = NAN
+                        else:
+                            c_lo = NAN
+                    continue
+                pv = cpL[n] if sg == 1 else cpH[n]                  # pullback swing confirmed after the break
+                if not isn(pv) and n - cp > CS["brk"] and not CS["armed"]:
+                    CS["minor"], CS["minor_i"] = pv, n - cp
+                mn_ = CS["minor"]
+                if not CS["armed"] and not isn(mn_) and ((l[n] < mn_ and c[n] > mn_) if sg == 1 else (h[n] > mn_ and c[n] < mn_)):
+                    if sg == 1:
+                        lvl = o[n] if c[n] < o[n] else (h[n] if isn(bearRun) else bearRun)
+                    else:
+                        lvl = o[n] if c[n] > o[n] else (l[n] if isn(bullRun) else bullRun)
+                    CS.update(armed=True, sw=n, ext=(l[n] if sg == 1 else h[n]), lvl=lvl, swept=mn_, swept_i=CS["minor_i"])
+                    bias_lbls.append(dict(x=T[n], y=l[n] if sg == 1 else h[n], text="Pullback sweep",
+                                          color="#089981" if sg == 1 else "#f23645", bg="rgba(41,98,255,0.25)",
+                                          up=(sg == 1), size=9))
+                elif CS["armed"]:
+                    CS["ext"] = min(CS["ext"], l[n]) if sg == 1 else max(CS["ext"], h[n])
+                    if n - CS["sw"] > P.max_cisd:
+                        CS.update(armed=False, broke=False)
+                        continue
+                    if n > CS["sw"] and solid and ((c[n] > CS["lvl"] and c[n] > o[n]) if sg == 1 else (c[n] < CS["lvl"] and c[n] < o[n])):
+                        side = "BUY" if sg == 1 else "SELL"
+                        sl = CS["ext"] - P.sl_buf if sg == 1 else CS["ext"] + P.sl_buf
+                        col = "#089981" if sg == 1 else "#f23645"
+                        if (side, n) not in sess_hit:
+                            bias_lines.append(dict(x0=T[CS["swept_i"]], x1=T[n], y=CS["swept"], color=col, dash="dot", width=1))
+                            bias_lines.append(dict(x0=T[CS["sw"]], x1=X(n + 3), y=sl, color=col, dash="dot", width=1))
+                            bias_lbls.append(dict(x=T[n], y=l[n] if sg == 1 else h[n],
+                                                  text=f"CONT {side}<br>Entry: {c[n]:.5g}<br>SL: {sl:.5g}",
+                                                  color="#fff", bg=col, up=(sg == 1), size=10))
+                            R.entries.append(dict(i=n, time=T[n], kind=f"CONT {side}", dir=side, tf=tf, valid=True,
+                                                  text=f"{tf} continuation {side.lower()} · entry {c[n]:.5g} · SL {sl:.5g}",
+                                                  entry=float(c[n]), sl=float(sl), sweep_level=float(CS["swept"]), prof=sessProf,
+                                                  sess_inv=("", NAN, 0, False), match=False,
+                                                  bias=(str(src[n]), float(uL[n]), float(uI[n]), srcT[n])))
+                        CS.update(broke=False, armed=False)
+                if CS["broke"] and not CS["armed"] and n - CS["brk"] > P.cont_window:
+                    CS.update(broke=False)
+
+        # --- continuation (structure-break mode): swing break -> pullback -> close above the last lower high
+        if tf in SESSION_TFS and P.show_sess and P.show_cont and P.cont_mode == "break":
+            if not isn(cpH[n]):
+                c_hi = cpH[n]
+            if not isn(cpL[n]):
+                c_lo = cpL[n]
+            for sg in (1, -1):
+                B = cbs[sg]
+                if not (stt[n] == 2 and dr[n] == sg):
+                    B.update(broke=False)
+                    continue
+                ext = h[n] if sg == 1 else l[n]                        # the trend-side extreme of this bar
+                opp = l[n] if sg == 1 else h[n]
+                if not B["broke"]:
+                    swing = c_hi if sg == 1 else c_lo
+                    if not isn(swing) and ((c[n] > swing) if sg == 1 else (c[n] < swing)):
+                        B.update(broke=True, brk=n, peak=ext, peak_i=n, pb=False, pb_low=NAN, lh=NAN, lh_i=None)
+                        if sg == 1:
+                            c_hi = NAN
+                        else:
+                            c_lo = NAN
+                    continue
+                if n - B["brk"] > P.cont_window:
+                    B.update(broke=False)
+                    continue
+                pv_opp = cpL[n] if sg == 1 else cpH[n]                 # pullback swing (low for buys)
+                pv_ext = cpH[n] if sg == 1 else cpL[n]                 # trend-side swing (high for buys)
+                if not B["pb"]:
+                    if (ext > B["peak"]) if sg == 1 else (ext < B["peak"]):
+                        B["peak"], B["peak_i"] = ext, n                # still making new extremes
+                    elif not isn(pv_opp) and n - cp > B["peak_i"]:
+                        B["pb"] = True                                 # first pullback swing after the peak
+                        seg = l[B["peak_i"] + 1:n + 1] if sg == 1 else h[B["peak_i"] + 1:n + 1]
+                        B["pb_low"] = float(seg.min() if sg == 1 else seg.max())
+                else:
+                    if (c[n] < B["pb_low"]) if sg == 1 else (c[n] > B["pb_low"]):
+                        B.update(broke=False)                          # pullback went too deep: setup dead
+                        continue
+                    B["pb_low"] = min(B["pb_low"], opp) if sg == 1 else max(B["pb_low"], opp)
+                    if not isn(pv_ext) and n - cp > B["peak_i"]:
+                        v = pv_ext
+                        if (v >= B["peak"]) if sg == 1 else (v <= B["peak"]):
+                            B.update(peak=v, peak_i=n - cp, pb=False, pb_low=NAN, lh=NAN, lh_i=None)
+                        else:
+                            B["lh"], B["lh_i"] = v, n - cp             # lower high (buys) / higher low (sells) inside the pullback
+                    if B["pb"] and not isn(B["lh"]) and n > B["lh_i"] + cp and \
+                            ((c[n] > B["lh"]) if sg == 1 else (c[n] < B["lh"])):
+                        side = "BUY" if sg == 1 else "SELL"
+                        sl = B["pb_low"] - P.sl_buf if sg == 1 else B["pb_low"] + P.sl_buf
+                        col = "#089981" if sg == 1 else "#f23645"
+                        if (side, n) not in sess_hit and ((sl < c[n]) if sg == 1 else (sl > c[n])):
+                            bias_lines.append(dict(x0=T[B["lh_i"]], x1=T[n], y=B["lh"], color=col, dash="dot", width=1))
+                            bias_lines.append(dict(x0=T[B["peak_i"]], x1=X(n + 3), y=sl, color=col, dash="dot", width=1))
+                            bias_lbls.append(dict(x=T[n], y=l[n] if sg == 1 else h[n],
+                                                  text=f"CONT {side}<br>Entry: {c[n]:.5g}<br>SL: {sl:.5g}",
+                                                  color="#fff", bg=col, up=(sg == 1), size=10))
+                            R.entries.append(dict(i=n, time=T[n], kind=f"CONT {side}", dir=side, tf=tf, valid=True,
+                                                  text=f"{tf} continuation {side.lower()} (structure break) · entry {c[n]:.5g} · SL {sl:.5g}",
+                                                  entry=float(c[n]), sl=float(sl), break_level=float(B["lh"]),
+                                                  sweep_level=float(B["lh"]), prof=sessProf, cont_mode="break",
+                                                  sess_inv=("", NAN, 0, False), match=False,
+                                                  bias=(str(src[n]), float(uL[n]), float(uI[n]), srcT[n])))
+                        B.update(broke=False)
 
     # --- final validity of every session entry (dynamic: the 7H 50% line may break after the entry)
     drop = set()
@@ -626,6 +762,10 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
     today_lines = []
     if tf in SESSION_TFS and P.show_sess:
         for e in R.entries:
+            if e["kind"].startswith("CONT") and e["i"] >= today_start:
+                tm = (e["time"] + step_c).tz_convert(P.tz).strftime("%H:%M")
+                why = "structure break" if e.get("cont_mode") == "break" else "pullback sweep + CISD"
+                today_lines.append(f"CONTINUATION · {e['dir']} entry {fmtp(e['entry'])} ({tm}) · {why}")
             if e["kind"].startswith("SESSION") and e["i"] >= today_start:
                 tm = (e["time"] + step_c).tz_convert(P.tz).strftime("%H:%M")
                 today_lines.append(f"{e['prof'].replace(' reversal', '').upper()} · {e['dir']} entry {fmtp(e['entry'])} "
@@ -633,7 +773,7 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
         for nm, arm, sw, dn in (("SELL", armS, swS, -1), ("BUY", armB, swB, 1)):
             if arm and sw is not None and stt[last] == 2:
                 today_lines.append(f"{(profS if dn == -1 else profB).replace(' reversal', '').upper()} · {nm} sweep · waiting for CISD")
-    se = [e for e in R.entries if e["kind"].startswith("SESSION") and e["i"] >= today_start]
+    se = [e for e in R.entries if e["kind"].startswith(("SESSION", "CONT")) and e["i"] >= today_start]
     today_txt = "\n".join(today_lines) if today_lines else ("-" if tf not in SESSION_TFS or not P.show_sess else "none yet")
     today_col = ("dim" if not se or not se[-1]["valid"] else "bull" if se[-1]["dir"] == "BUY" else "bear")
     R.table = [
