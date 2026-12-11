@@ -58,6 +58,8 @@ class Params:
     req_body: bool = True
     sl_buf: float = 0.0
     show_sess_inv: bool = True     # 7H session 50% invalidation lines (from the 7H Session Profile script)
+    htf_sources: tuple = ("H4", "H2")   # which closed HTF candles count as a sweep: "H4", "H2"
+    show_htf_sweep: bool = True    # reversal: a closed H4 / H2 candle sweeps the previous one -> 15m/30m CISD entry
     show_cont: bool = True         # continuation entries: break of a swing -> pullback sweep -> CISD (bias already confirmed)
     cont_mode: str = "break"       # "break": swing break -> pullback -> close above the last lower high (no sweep / CISD)
                                    # "cisd": swing break -> pullback sweep -> CISD
@@ -371,6 +373,29 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
     cst = {sg: dict(broke=False, brk=None, minor=NAN, minor_i=None, armed=False, sw=None, ext=NAN, lvl=NAN)
            for sg in (1, -1)}
     sess_hit = set()
+    harm = {1: {}, -1: {}}
+    htf_arms: dict = {}
+    if tf in SESSION_TFS and P.show_sess and P.show_htf_sweep:
+        lim = int(step_c / pd.Timedelta(milliseconds=1)) * 1.01
+        for nm, key in (("H4", "4h"), ("H2", "2h")):
+            fdf = frames.get(key)
+            if nm not in P.htf_sources or fdf is None or len(fdf) < 3:
+                continue
+            fo, fh, fl, fc = (fdf[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+            ftc = ms(fdf.index) + int(STEP[key] / pd.Timedelta(milliseconds=1))
+            for k in range(1, len(fdf)):
+                crh, crl, bull_bar = fh[k - 1], fl[k - 1], fc[k] > fo[k]
+                sH = fh[k] > crh and ((fc[k] < crh) if bull_bar else (fo[k] < crh))   # Pine CRT sweep rule
+                sL = fl[k] < crl and ((fo[k] > crl) if bull_bar else (fc[k] > crl))
+                if not (sH or sL):
+                    continue
+                n0 = int(np.searchsorted(t, ftc[k], side="left"))        # first chart bar after the candle closed
+                if n0 >= N or t[n0] - ftc[k] >= lim:
+                    continue
+                if sL:
+                    htf_arms.setdefault(n0, []).append((1, nm, float(fl[k])))
+                if sH:
+                    htf_arms.setdefault(n0, []).append((-1, nm, float(fh[k])))
     cbs = {sg: dict(broke=False, brk=None, peak=NAN, peak_i=None, pb=False, pb_low=NAN, lh=NAN, lh_i=None)
            for sg in (1, -1)}
     sw_lbl_S = sw_lbl_B = None
@@ -595,6 +620,50 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
                                       objs=[sw_lbl_B, o1, o2, o3],
                                       bias=(str(src[n]), float(uL[n]), float(uI[n]), srcT[n])))
 
+        # --- reversal: H4 / H2 candle sweep (bias direction) -> 15m / 30m CISD
+        if tf in SESSION_TFS and P.show_sess and P.show_htf_sweep:
+            for dd, nm, ext in htf_arms.get(n, []):
+                if (dd == 1 and allowB) or (dd == -1 and allowS):
+                    if dd == 1:
+                        lvl = o[n] if c[n] < o[n] else (h[n] if isn(bearRun) else bearRun)
+                    else:
+                        lvl = o[n] if c[n] > o[n] else (l[n] if isn(bullRun) else bullRun)
+                    harm[dd][nm] = dict(n=n, ext=ext, lvl=lvl)
+                    bias_lbls.append(dict(x=T[n], y=l[n] if dd == 1 else h[n], text=f"{nm} sweep",
+                                          color="#089981" if dd == 1 else "#f23645", bg="rgba(41,98,255,0.25)",
+                                          up=(dd == 1), size=9))
+            for dd in (1, -1):
+                trig = []
+                for nm in list(harm[dd]):
+                    A = harm[dd][nm]
+                    if not (allowB if dd == 1 else allowS) or n - A["n"] > P.max_cisd:
+                        del harm[dd][nm]
+                    elif n > A["n"] and solid and ((c[n] > A["lvl"] and c[n] > o[n]) if dd == 1 else (c[n] < A["lvl"] and c[n] < o[n])):
+                        trig.append((nm, A))
+                        del harm[dd][nm]
+                if not trig:
+                    continue
+                side = "BUY" if dd == 1 else "SELL"
+                names = [nm for nm, _ in trig]
+                exts = [A["ext"] for _, A in trig]
+                sl = (min(exts) - P.sl_buf) if dd == 1 else (max(exts) + P.sl_buf)
+                col = "#089981" if dd == 1 else "#f23645"
+                if (side, n) in sess_hit:                                   # same candle also fired the session reversal: merge
+                    ent = [e for e in sess_entries if e["i"] == n and e["dir"] == side][-1]
+                    ent["swept_htf"] = names
+                    continue
+                if (dd == 1 and sl >= c[n]) or (dd == -1 and sl <= c[n]):
+                    continue
+                bias_lines.append(dict(x0=T[max(n - P.max_cisd, 0)], x1=X(n + 3), y=sl, color=col, dash="dot", width=1))
+                bias_lbls.append(dict(x=T[n], y=l[n] if dd == 1 else h[n],
+                                      text=f"{side} · {'+'.join(names)} sweep<br>Entry: {c[n]:.5g}<br>SL: {sl:.5g}",
+                                      color="#fff", bg=col, up=(dd == 1), size=10))
+                R.entries.append(dict(i=n, time=T[n], kind=f"HTF {side}", dir=side, tf=tf, valid=True,
+                                      text=f"{tf} CISD {side.lower()} after {'+'.join(names)} sweep · entry {c[n]:.5g} · SL {sl:.5g}",
+                                      entry=float(c[n]), sl=float(sl), swept_htf=names, prof=sessProf,
+                                      sess_inv=("", NAN, 0, False), match=False,
+                                      bias=(str(src[n]), float(uL[n]), float(uI[n]), srcT[n])))
+
         # --- continuation entries (bias already confirmed): break of a swing -> pullback sweep -> CISD
         if tf in SESSION_TFS and P.show_sess and P.show_cont and P.cont_mode == "cisd":
             if not isn(cpH[n]):
@@ -762,6 +831,9 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
     today_lines = []
     if tf in SESSION_TFS and P.show_sess:
         for e in R.entries:
+            if e["kind"].startswith("HTF") and e["i"] >= today_start:
+                tm = (e["time"] + step_c).tz_convert(P.tz).strftime("%H:%M")
+                today_lines.append(f"{'+'.join(e['swept_htf'])} REVERSAL · {e['dir']} entry {fmtp(e['entry'])} ({tm}) · sweep + CISD")
             if e["kind"].startswith("CONT") and e["i"] >= today_start:
                 tm = (e["time"] + step_c).tz_convert(P.tz).strftime("%H:%M")
                 why = "structure break" if e.get("cont_mode") == "break" else "pullback sweep + CISD"
@@ -773,7 +845,7 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
         for nm, arm, sw, dn in (("SELL", armS, swS, -1), ("BUY", armB, swB, 1)):
             if arm and sw is not None and stt[last] == 2:
                 today_lines.append(f"{(profS if dn == -1 else profB).replace(' reversal', '').upper()} · {nm} sweep · waiting for CISD")
-    se = [e for e in R.entries if e["kind"].startswith(("SESSION", "CONT")) and e["i"] >= today_start]
+    se = [e for e in R.entries if e["kind"].startswith(("SESSION", "CONT", "HTF")) and e["i"] >= today_start]
     today_txt = "\n".join(today_lines) if today_lines else ("-" if tf not in SESSION_TFS or not P.show_sess else "none yet")
     today_col = ("dim" if not se or not se[-1]["valid"] else "bull" if se[-1]["dir"] == "BUY" else "bear")
     R.table = [
