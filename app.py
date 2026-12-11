@@ -18,7 +18,7 @@ st.markdown(ui.CSS, unsafe_allow_html=True)
 
 TFS = ["15m", "30m", "2h", "4h", "1d", "1w", "1M"]
 TZS = ["Asia/Kolkata", "Asia/Dubai", "America/New_York", "UTC", "Europe/London", "Asia/Tokyo"]
-MARKETS = ["twelve:XAU/USD","twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "PAXGUSDT", "BTCUSDT", "ETHUSDT", "Custom…"]
+MARKETS = ["twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "PAXGUSDT", "BTCUSDT", "ETHUSDT", "Custom…"]
 BOXC = {"ASIA": "#787b86", "LONDON": "#2962ff", "NEW YORK": "#089981"}
 DOTC = {"wick_hi": "#ff9800", "wick_lo": "#2962ff", "body_hi": "#9c27b0", "body_lo": "#089981"}
 
@@ -81,6 +81,8 @@ with st.sidebar:
     st.header("7H session entry (30m / 15m chart)")
     show_sess = st.checkbox("Session sweep + CISD entries", True)
     show_box = st.checkbox("Session boxes", True)
+    show_htf_sweep = st.checkbox("H4 / H2 sweep reversal entries (15m / 30m CISD)", True)
+    htf_sources = tuple(st.multiselect("Candles that count as a sweep", ["H4", "H2"], default=["H4", "H2"]))
     show_cont = st.checkbox("Continuation entries (break → pullback sweep → CISD)", True)
     cont_mode = "break" if st.selectbox("Continuation trigger", ["Structure break (no CISD)", "Pullback sweep + CISD"]).startswith("Structure") else "cisd"
     cont_pivot = st.slider("Continuation swing size (bars each side)", 1, 5, 2,
@@ -103,7 +105,7 @@ with st.sidebar:
 P = be.Params(left=int(left), right=int(right), scan_bars=int(scan), show_labels=show_labels, show_lines=show_lines,
               show_bos=show_bos, show_inv=show_inv, show_wick=show_wick, show_body=show_body, show_entry=show_entry,
               show_sess=show_sess, show_box=show_box, use_wd=bias_src == "Weekly / Daily", ny_clock=ny_clock,
-              lon_only=lon_only, max_cisd=int(max_cisd), req_body=req_body, sl_buf=float(sl_buf), show_tp=show_tp, show_sess_inv=show_sess_inv, hide_invalid=hide_invalid, check_validity=check_validity, show_cont=show_cont, cont_mode=cont_mode, cont_pivot=int(cont_pivot), cont_window=int(cont_window),
+              lon_only=lon_only, max_cisd=int(max_cisd), req_body=req_body, sl_buf=float(sl_buf), show_tp=show_tp, show_sess_inv=show_sess_inv, hide_invalid=hide_invalid, check_validity=check_validity, show_cont=show_cont, show_htf_sweep=show_htf_sweep, htf_sources=htf_sources, cont_mode=cont_mode, cont_pivot=int(cont_pivot), cont_window=int(cont_window),
               rr=float(rr), tz=tz)
 
 try:
@@ -111,6 +113,8 @@ try:
         n_chart = min(n_bars, 400) if interval == "1w" else min(n_bars, 150) if interval == "1M" else n_bars
         raw = load(symbol, interval, n_chart)
         frames_raw = {"4h": ("4h", 1500), "1d": ("1d", 1500), "1w": ("1w", 600)}
+        if interval in ("15m", "30m"):
+            frames_raw["2h"] = ("2h", 800)
         if interval in ("1w", "1M"):
             frames_raw["1M"] = ("1M", 150)
         frames = {k: (raw if tf == interval else load_htf(symbol, tf, lim)) for k, (tf, lim) in frames_raw.items()}
