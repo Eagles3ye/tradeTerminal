@@ -75,7 +75,7 @@ with st.sidebar:
     show_lines = st.checkbox("HTF A/V lines", False)
     show_bos = st.checkbox("BOS line", True)
     show_inv = st.checkbox("Invalidation line", True)
-    show_wick = st.checkbox("High/low dots", True)
+    show_wick = st.checkbox("High/low dots", False)
     show_body = st.checkbox("Body A/V dots", False)
     show_entry = st.checkbox("Entry sweeps (H4 / H2)", True)
     st.header("7H session entry (30m / 15m chart)")
