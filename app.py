@@ -56,7 +56,7 @@ with c_sym:
     preset = st.selectbox("Market", MARKETS, label_visibility="collapsed")
     symbol = st.text_input("Custom symbol", "coinbase:BTC-USD", label_visibility="collapsed") if preset == "Custom…" else preset
 with c_tf:
-    interval = st.segmented_control("Timeframe", TFS, default="30m", label_visibility="collapsed") or "30m"
+    interval = st.segmented_control("Timeframe", TFS, default="15m", label_visibility="collapsed") or "15m"
 with c_btn:
     if st.button("↻ Refresh", width="stretch"):
         st.cache_data.clear()
@@ -88,7 +88,7 @@ with st.sidebar:
     cont_pivot = st.slider("Continuation swing size (bars each side)", 1, 5, 2,
                            help="1 = tiny 3-candle swings (more signals, more fakes). 2 = default. Bigger = only clean pullbacks.")
     cont_window = st.number_input("Continuation: bars allowed after the break", 5, 300, 96 if interval == "15m" else 48, key=f"cw_{interval}")
-    bias_src = st.selectbox("Bias for entry filter", ["Weekly / Daily", "Daily / H4"])
+    bias_src = st.selectbox("Bias for entry filter", ["Daily / H4", "Weekly / Daily"])
     ny_clock = st.checkbox("Follow New York clock", False)
     lon_only = st.checkbox("New York checks London only", True)
     max_cisd = st.slider("Max candles after sweep for CISD", 1, 30, 12 if interval == "15m" else 6, key=f"mc_{interval}",
