@@ -65,10 +65,10 @@ with st.sidebar:
     st.header("Chart")
     n_bars = st.slider("Bars to load (chart TF)", 500, 5000, 2000, 250)
     view_bars = st.slider("Bars shown", 60, 1000, 300, 20)
-    st.header("Pivots / scan")
+    st.header("Pivots / ")
     left = st.number_input("Pivot left bars", 1, 20, 1)
     right = st.number_input("Pivot right bars", 1, 20, 1)
-    scan = st.number_input("Scan last N chart bars", 1, 500, 30,
+    scan = st.number_input("Scan last N chart bars", 1, 500, 40,
                            help="Same as Pine: HTF signals / dots / A-V lines only inside the last N bars.")
     st.header("Show")
     show_labels = st.checkbox("Labels", True)
