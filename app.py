@@ -50,7 +50,7 @@ try:
 except Exception:
     pass
 
-st.markdown('<div class="brand">HTF BIAS<span>Sweep / Rejection · LTF BOS · Session CISD</span></div>', unsafe_allow_html=True)
+st.markdown('<div class="brand">HTF BIAS<span>Sweep / Rejection · LTF BOS ·  CISD</span></div>', unsafe_allow_html=True)
 c_sym, c_tf, c_bias, c_btn = st.columns([1.5, 3.2, 1.3, 0.7], vertical_alignment="bottom")
 with c_sym:
     preset = st.selectbox("Market", MARKETS, label_visibility="collapsed")
@@ -82,7 +82,7 @@ with st.sidebar:
     show_entry = st.checkbox("Entry sweeps (H4 / H2)", True)
     st.header("7H session entry (30m / 15m chart)")
     show_sess = st.checkbox("Session sweep + CISD entries", True)
-    show_box = st.checkbox("Session boxes", True)
+    show_box = st.checkbox("Session boxes", False)
     show_htf_sweep = st.checkbox("H4 / H2 sweep reversal entries (15m / 30m CISD)", True)
     htf_sources = tuple(st.multiselect("Candles that count as a sweep", ["H4", "H2"], default=["H4", "H2"]))
     show_cont = st.checkbox("Continuation entries (break → pullback sweep → CISD)", True)
