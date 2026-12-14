@@ -18,7 +18,7 @@ st.markdown(ui.CSS, unsafe_allow_html=True)
 
 TFS = ["15m", "30m", "2h", "4h", "1d", "1w", "1M"]
 TZS = ["Asia/Kolkata", "Asia/Dubai", "America/New_York", "UTC", "Europe/London", "Asia/Tokyo"]
-MARKETS = ["twelve:XAU/USD", "twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "PAXGUSDT", "BTCUSDT", "ETHUSDT", "Custom…"]
+MARKETS = ["twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "PAXGUSDT", "BTCUSDT", "ETHUSDT", "Custom…"]
 BOXC = {"ASIA": "#787b86", "LONDON": "#2962ff", "NEW YORK": "#089981"}
 DOTC = {"wick_hi": "#ff9800", "wick_lo": "#2962ff", "body_hi": "#9c27b0", "body_lo": "#089981"}
 
@@ -56,7 +56,7 @@ with c_sym:
     preset = st.selectbox("Market", MARKETS, label_visibility="collapsed")
     symbol = st.text_input("Custom symbol", "coinbase:BTC-USD", label_visibility="collapsed") if preset == "Custom…" else preset
 with c_tf:
-    interval = st.segmented_control("Timeframe", TFS, default="15m", label_visibility="collapsed") or "15m"
+    interval = st.segmented_control("Timeframe", TFS, default="30m", label_visibility="collapsed") or "30m"
 with c_btn:
     if st.button("↻ Refresh", width="stretch"):
         st.cache_data.clear()
@@ -65,22 +65,22 @@ with st.sidebar:
     st.header("Chart")
     n_bars = st.slider("Bars to load (chart TF)", 500, 5000, 2000, 250)
     view_bars = st.slider("Bars shown", 60, 1000, 300, 20)
-    st.header("Pivots / ")
+    st.header("Pivots / scan")
     left = st.number_input("Pivot left bars", 1, 20, 1)
     right = st.number_input("Pivot right bars", 1, 20, 1)
-    scan = st.number_input("Scan last N chart bars", 1, 500, 40,
+    scan = st.number_input("Scan last N chart bars", 1, 500, 30,
                            help="Same as Pine: HTF signals / dots / A-V lines only inside the last N bars.")
     st.header("Show")
-    show_labels = st.checkbox("Labels", False)
-    show_lines = st.checkbox("HTF A/V lines", False)
+    show_labels = st.checkbox("Labels", True)
+    show_lines = st.checkbox("HTF A/V lines", True)
     show_bos = st.checkbox("BOS line", True)
     show_inv = st.checkbox("Invalidation line", True)
-    show_wick = st.checkbox("High/low dots", False)
-    show_body = st.checkbox("Body A/V dots", False)
+    show_wick = st.checkbox("High/low dots", True)
+    show_body = st.checkbox("Body A/V dots", True)
     show_entry = st.checkbox("Entry sweeps (H4 / H2)", True)
     st.header("7H session entry (30m / 15m chart)")
     show_sess = st.checkbox("Session sweep + CISD entries", True)
-    show_box = st.checkbox("Session boxes", False)
+    show_box = st.checkbox("Session boxes", True)
     show_htf_sweep = st.checkbox("H4 / H2 sweep reversal entries (15m / 30m CISD)", True)
     htf_sources = tuple(st.multiselect("Candles that count as a sweep", ["H4", "H2"], default=["H4", "H2"]))
     show_cont = st.checkbox("Continuation entries (break → pullback sweep → CISD)", True)
@@ -88,14 +88,14 @@ with st.sidebar:
     cont_pivot = st.slider("Continuation swing size (bars each side)", 1, 5, 2,
                            help="1 = tiny 3-candle swings (more signals, more fakes). 2 = default. Bigger = only clean pullbacks.")
     cont_window = st.number_input("Continuation: bars allowed after the break", 5, 300, 96 if interval == "15m" else 48, key=f"cw_{interval}")
-    bias_src = st.selectbox("Bias for entry filter", ["Daily / H4", "Weekly / Daily"])
+    bias_src = st.selectbox("Bias for entry filter", ["Weekly / Daily", "Daily / H4"])
     ny_clock = st.checkbox("Follow New York clock", False)
     lon_only = st.checkbox("New York checks London only", True)
     max_cisd = st.slider("Max candles after sweep for CISD", 1, 30, 12 if interval == "15m" else 6, key=f"mc_{interval}",
                          help="6 x 30m = 12 x 15m = 3 hours.")
     req_body = st.checkbox("CISD candle body at least 40%", True)
     sl_buf = st.number_input("SL buffer (price)", 0.0, 1000.0, 0.0, format="%.5f")
-    show_sess_inv = st.checkbox("7H session 50% invalidation lines", False)
+    show_sess_inv = st.checkbox("7H session 50% invalidation lines", True)
     check_validity = st.checkbox("Use the 7H 50% line to validate setups (off = every sweep + CISD is valid)", True)
     hide_invalid = st.checkbox("Hide setups whose 7H 50% line is invalidated", True)
     show_tp = st.checkbox("Show target", False)
@@ -212,8 +212,14 @@ fig.update_yaxes(showgrid=True, gridcolor=GRID, zeroline=False, side="right", sh
 fig.update_yaxes(range=[lo_ - pad, hi_ + pad], row=1, col=1)
 
 # ---------------------------------------------------------------- dashboard above the chart
+def _val(v):
+    if isinstance(v, list):
+        return "<br>".join(f'<span style="color:{COL[c]}">{ui.esc(t)}</span>' for t, c in v)
+    return ui.esc(v).replace(chr(10), "<br>")
+
+
 cards = "".join(
-    f'<div class="card"><div class="lbl">{ui.esc(k)}</div><div class="val" style="color:{COL[c]}">{ui.esc(v).replace(chr(10), "<br>")}</div></div>'
+    f'<div class="card"><div class="lbl">{ui.esc(k)}</div><div class="val" style="color:{COL[c]}">{_val(v)}</div></div>'
     for k, v, c in R.table)
 st.markdown(f'<div class="grid">{cards}</div>', unsafe_allow_html=True)
 valid_entries = [x for x in R.entries if x.get("valid", True)]
