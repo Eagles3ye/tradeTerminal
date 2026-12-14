@@ -829,24 +829,33 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
     fmtp = lambda v: "-" if isn(v) else (f"{v:,.2f}" if abs(v) >= 1000 else f"{v:.3f}" if abs(v) >= 10 else f"{v:.5f}")
     # "Profile today": every session setup since the last Asia open, with live validity
     today_lines = []
+
+    def _col(e, ok=True):
+        al = s_ == 2 and ((e["dir"] == "BUY" and d_ == 1) or (e["dir"] == "SELL" and d_ == -1))
+        if not ok:
+            return "dead", ""
+        if not al:
+            return "dead", " · against current bias"
+        return ("bull" if e["dir"] == "BUY" else "bear"), ""
     if tf in SESSION_TFS and P.show_sess:
         for e in R.entries:
             if e["kind"].startswith("HTF") and e["i"] >= today_start:
                 tm = (e["time"] + step_c).tz_convert(P.tz).strftime("%H:%M")
-                today_lines.append(f"{'+'.join(e['swept_htf'])} REVERSAL · {e['dir']} entry {fmtp(e['entry'])} ({tm}) · sweep + CISD")
+                c_, x_ = _col(e); today_lines.append((f"{'+'.join(e['swept_htf'])} REVERSAL · {e['dir']} entry {fmtp(e['entry'])} ({tm}) · sweep + CISD{x_}", c_))
             if e["kind"].startswith("CONT") and e["i"] >= today_start:
                 tm = (e["time"] + step_c).tz_convert(P.tz).strftime("%H:%M")
                 why = "structure break" if e.get("cont_mode") == "break" else "pullback sweep + CISD"
-                today_lines.append(f"CONTINUATION · {e['dir']} entry {fmtp(e['entry'])} ({tm}) · {why}")
+                c_, x_ = _col(e); today_lines.append((f"CONTINUATION · {e['dir']} entry {fmtp(e['entry'])} ({tm}) · {why}{x_}", c_))
             if e["kind"].startswith("SESSION") and e["i"] >= today_start:
                 tm = (e["time"] + step_c).tz_convert(P.tz).strftime("%H:%M")
-                today_lines.append(f"{e['prof'].replace(' reversal', '').upper()} · {e['dir']} entry {fmtp(e['entry'])} "
-                                   f"({tm}) · {'VALID' if e['valid'] else 'INVALIDATED (' + ('Buy' if e['dir'] == 'BUY' else 'Sell') + ' 50% line broken)'}")
+                c_, x_ = _col(e, e["valid"])
+                today_lines.append((f"{e['prof'].replace(' reversal', '').upper()} · {e['dir']} entry {fmtp(e['entry'])} "
+                                    f"({tm}) · {'VALID' if e['valid'] else 'INVALIDATED (' + ('Buy' if e['dir'] == 'BUY' else 'Sell') + ' 50% line broken)'}{x_}", c_))
         for nm, arm, sw, dn in (("SELL", armS, swS, -1), ("BUY", armB, swB, 1)):
             if arm and sw is not None and stt[last] == 2:
-                today_lines.append(f"{(profS if dn == -1 else profB).replace(' reversal', '').upper()} · {nm} sweep · waiting for CISD")
+                today_lines.append((f"{(profS if dn == -1 else profB).replace(' reversal', '').upper()} · {nm} sweep · waiting for CISD", "orange"))
     se = [e for e in R.entries if e["kind"].startswith(("SESSION", "CONT", "HTF")) and e["i"] >= today_start]
-    today_txt = "\n".join(today_lines) if today_lines else ("-" if tf not in SESSION_TFS or not P.show_sess else "none yet")
+    today_txt = today_lines if today_lines else ("-" if tf not in SESSION_TFS or not P.show_sess else "none yet")
     today_col = ("dim" if not se or not se[-1]["valid"] else "bull" if se[-1]["dir"] == "BUY" else "bear")
     R.table = [
         ("HTF source", str(src[last]), "dim"),
