@@ -26,8 +26,8 @@ import tfutil as tu
 import vela_data as vd
 
 # ============================== SETTINGS =====================================
-SYMBOLS = ["twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "PAXGUSDT", "BTCUSDT", "ETHUSDT"]
-DISPLAY = {"PAXGUSDT": "XAU/USD (PAXG)", "BTCUSDT": "BTC/USD", "ETHUSDT": "ETH/USD"}   # names in Telegram
+SYMBOLS = ["twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "twelve:XAU/USD", "BTCUSDT", "ETHUSDT"]
+DISPLAY = {"BTCUSDT": "BTC/USD", "ETHUSDT": "ETH/USD"}   # names in Telegram
 CRYPTO = {"BTCUSDT", "ETHUSDT"}      # no pips: SL / TP shown in %
 PIP = {"XAU": 0.1, "PAXG": 0.1, "BTC": 0.1, "ETH": 0.1}   # gold: 1 pip = 0.10. Forex 0.0001 (JPY 0.01)
 BASE_LIMIT = 600                     # bars loaded per entry timeframe (entry timeframes: bias_alerts.ENTRY_TFS)
