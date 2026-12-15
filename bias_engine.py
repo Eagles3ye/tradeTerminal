@@ -830,7 +830,18 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
     # "Profile today": every session setup since the last Asia open, with live validity
     today_lines = []
 
+    def _hit(e):
+        sl_ = e.get("sl")
+        if sl_ is None or isn(sl_):
+            return False
+        a_ = int(e["i"]) + 1
+        if a_ > last:
+            return False
+        return bool((h[a_:last + 1] >= sl_).any()) if e["dir"] == "SELL" else bool((l[a_:last + 1] <= sl_).any())
+
     def _col(e, ok=True):
+        if _hit(e):
+            return "dead", " · SL HIT"
         al = s_ == 2 and ((e["dir"] == "BUY" and d_ == 1) or (e["dir"] == "SELL" and d_ == -1))
         if not ok:
             return "dead", ""
@@ -854,6 +865,12 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
         for nm, arm, sw, dn in (("SELL", armS, swS, -1), ("BUY", armB, swB, 1)):
             if arm and sw is not None and stt[last] == 2:
                 today_lines.append((f"{(profS if dn == -1 else profB).replace(' reversal', '').upper()} · {nm} sweep · waiting for CISD", "orange"))
+    # newest first; live (waiting) lines on top, cap to keep the card short
+    wait_ = [x for x in today_lines if x[1] == "orange"]
+    done_ = [x for x in today_lines if x[1] != "orange"][::-1]
+    if len(done_) > 6:
+        done_ = done_[:6] + [(f"+{len(done_) - 6} older setups today", "dim")]
+    today_lines = wait_ + done_
     se = [e for e in R.entries if e["kind"].startswith(("SESSION", "CONT", "HTF")) and e["i"] >= today_start]
     today_txt = today_lines if today_lines else ("-" if tf not in SESSION_TFS or not P.show_sess else "none yet")
     today_col = ("dim" if not se or not se[-1]["valid"] else "bull" if se[-1]["dir"] == "BUY" else "bear")
