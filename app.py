@@ -18,7 +18,7 @@ st.markdown(ui.CSS, unsafe_allow_html=True)
 
 TFS = ["15m", "30m", "2h", "4h", "1d", "1w", "1M"]
 TZS = ["Asia/Kolkata", "Asia/Dubai", "America/New_York", "UTC", "Europe/London", "Asia/Tokyo"]
-MARKETS = ["twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "PAXGUSDT", "BTCUSDT", "ETHUSDT", "Custom…"]
+MARKETS = ["twelve:XAU/USD", "twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "PAXGUSDT", "BTCUSDT", "ETHUSDT", "Custom…"]
 BOXC = {"ASIA": "#787b86", "LONDON": "#2962ff", "NEW YORK": "#089981"}
 DOTC = {"wick_hi": "#ff9800", "wick_lo": "#2962ff", "body_hi": "#9c27b0", "body_lo": "#089981"}
 
@@ -50,15 +50,15 @@ try:
 except Exception:
     pass
 
-st.markdown('<div class="brand">HTF BIAS<span>Sweep / Rejection · LTF BOS · Session CISD</span></div>', unsafe_allow_html=True)
+st.markdown('<div class="brand">HTF BIAS<span>Sweep / Rejection · LTF BOS ·  CISD</span></div>', unsafe_allow_html=True)
 c_sym, c_tf, c_bias, c_btn = st.columns([1.5, 3.2, 1.3, 0.7], vertical_alignment="bottom")
 with c_sym:
     preset = st.selectbox("Market", MARKETS, label_visibility="collapsed")
     symbol = st.text_input("Custom symbol", "coinbase:BTC-USD", label_visibility="collapsed") if preset == "Custom…" else preset
 with c_tf:
-    interval = st.segmented_control("Timeframe", TFS, default="30m", label_visibility="collapsed") or "30m"
+    interval = st.segmented_control("Timeframe", TFS, default="15m", label_visibility="collapsed") or "15m"
 with c_bias:
-    bias_src = st.selectbox("Bias for entry filter", ["Weekly / Daily", "Daily / H4"], label_visibility="collapsed", help="Bias used to filter entries")
+    bias_src = st.selectbox("Bias for entry filter", ["Daily / H4", "Weekly / Daily"], label_visibility="collapsed", help="Bias used to filter entries")
 with c_btn:
     if st.button("↻ Refresh", width="stretch"):
         st.cache_data.clear()
@@ -73,12 +73,12 @@ with st.sidebar:
     scan = st.number_input("Scan last N chart bars", 1, 500, 30,
                            help="Same as Pine: HTF signals / dots / A-V lines only inside the last N bars.")
     st.header("Show")
-    show_labels = st.checkbox("Labels", True)
-    show_lines = st.checkbox("HTF A/V lines", True)
+    show_labels = st.checkbox("Labels", False)
+    show_lines = st.checkbox("HTF A/V lines", False)
     show_bos = st.checkbox("BOS line", True)
     show_inv = st.checkbox("Invalidation line", True)
-    show_wick = st.checkbox("High/low dots", True)
-    show_body = st.checkbox("Body A/V dots", True)
+    show_wick = st.checkbox("High/low dots", False)
+    show_body = st.checkbox("Body A/V dots", False)
     show_entry = st.checkbox("Entry sweeps (H4 / H2)", True)
     st.header("7H session entry (30m / 15m chart)")
     show_sess = st.checkbox("Session sweep + CISD entries", True)
@@ -96,9 +96,9 @@ with st.sidebar:
                          help="6 x 30m = 12 x 15m = 3 hours.")
     req_body = st.checkbox("CISD candle body at least 40%", True)
     sl_buf = st.number_input("SL buffer (price)", 0.0, 1000.0, 0.0, format="%.5f")
-    show_sess_inv = st.checkbox("7H session 50% invalidation lines", True)
+    show_sess_inv = st.checkbox("7H session 50% invalidation lines", False)
     check_validity = st.checkbox("Use the 7H 50% line to validate setups (off = every sweep + CISD is valid)", True)
-    hide_invalid = st.checkbox("Hide setups whose 7H 50% line is invalidated", True)
+    hide_invalid = st.checkbox("Hide setups whose 7H 50% line is invalidated", False)
     show_tp = st.checkbox("Show target", False)
     rr = st.number_input("Target (x SL distance)", 0.5, 20.0, 2.0, 0.5)
     tz = st.selectbox("Display timezone", TZS, index=0)
