@@ -29,7 +29,9 @@ PARAMS = be.Params(scan_bars=30,         # other indicator inputs = Pine default
                    htf_sources=("H4", "H2"),   # which candle sweeps count for the HTF reversal: ("H4", "H2"), ("H4",) or ("H2",)
                    cont_pivot=2,         # continuation swing size, bars each side: 1 = tiny dips (more signals), 2 = default, 3+ = cleaner
                    cont_mode="break",   # continuation: "break" = swing break -> pullback -> close past the last lower high; "cisd" = pullback sweep + CISD
-                   check_validity=True)  # False = ignore the 7H 50% lines: every bias + sweep + CISD entry is sent
+                   check_validity=True,  # False = ignore the 7H 50% lines: every bias + sweep + CISD entry is sent
+                   pd_filter=True,       # premium/discount filter: sells only in premium, buys only in discount (False = off)
+                   pd_range="1d")        # range for it: "1d" (default), "4h" or "1w"
 # ==============================================================================
 
 BIAS_NAME = {"WD": "Weekly / Daily", "DH4": "Daily / H4"}
@@ -61,6 +63,8 @@ def events(bases: dict, frames: dict, recent_only: bool = True) -> list[dict]:
                     if ak is None or ak not in KINDS or not _recent(e, len(df), tf, recent_only):
                         continue
                     if not e["valid"]:                 # 7H 50% setup invalidated -> no alert
+                        continue
+                    if not e.get("pd_ok", True):       # premium/discount filter -> no alert
                         continue
                     k = (ak, tf, e["dir"], e["i"], round(e["sl"], 8))
                     m = merged.setdefault(k, dict(e, alert_kind=ak, biases=[],
