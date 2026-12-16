@@ -67,14 +67,14 @@ class Params:
     cont_window: int = 48          # bars after the break in which the pullback sweep must happen
     check_validity: bool = True    # False = ignore the 7H 50% lines completely (every bias + sweep + CISD entry is valid)
     hide_invalid: bool = True      # remove the Sweep/CISD drawings of setups whose 7H 50% line was invalidated
-    pd_filter: bool = True         # premium/discount filter: sells only above 50% of the range, buys only below
+    pd_filter: bool = False        # premium/discount filter: sells only above 50% of the range, buys only below
     pd_range: str = "1d"           # range = previous closed candle + current one, on "4h", "1d" or "1w"
     pd_fresh_bars: int = 6         # an entry at a low/high made within the last N chart bars counts as "new low/high" -> allowed
     pd_fresh_zone: float = 0.15    # ... or an entry inside the outer 15% of the range at that extreme
     pd_need_sweep: bool = False    # also require that the pullback peak swept the previous closed H4 high/low
-    entry_mode: str = "retest"     # "retest": limit at the midpoint of the signal candle; "market": enter at the signal close
+    entry_mode: str = "market"     # "retest": limit at the midpoint of the signal candle; "market": enter at the signal close
     retest_bars: int = 4           # bars after the signal in which the limit order may fill (else "not filled")
-    max_sl_adr: float = 0.30       # skip entries whose SL distance (entry -> SL) is > this x average daily range (0 = off)
+    max_sl_adr: float = 0.0        # skip entries whose SL distance (entry -> SL) is > this x average daily range (0 = off)
     show_tp: bool = False
     rr: float = 2.0
     tz: str = "Asia/Kolkata"       # display timezone for the table date
