@@ -72,6 +72,9 @@ class Params:
     pd_fresh_bars: int = 6         # an entry at a low/high made within the last N chart bars counts as "new low/high" -> allowed
     pd_fresh_zone: float = 0.15    # ... or an entry inside the outer 15% of the range at that extreme
     pd_need_sweep: bool = False    # also require that the pullback peak swept the previous closed H4 high/low
+    entry_mode: str = "retest"     # "retest": limit at the midpoint of the signal candle; "market": enter at the signal close
+    retest_bars: int = 4           # bars after the signal in which the limit order may fill (else "not filled")
+    max_sl_adr: float = 0.30       # skip entries whose SL distance (entry -> SL) is > this x average daily range (0 = off)
     show_tp: bool = False
     rr: float = 2.0
     tz: str = "Asia/Kolkata"       # display timezone for the table date
@@ -853,6 +856,48 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
             e.setdefault("pd_ok", True)
             e.setdefault("pd", NAN)
             e.setdefault("pd_zone", "")
+    # --- entry price (retest limit vs market) and maximum SL distance
+    if tf in SESSION_TFS:
+        d1 = frames.get("1d")
+        d1m = ms(d1.index) if d1 is not None and len(d1) else None
+        t2 = np.asarray(t, float)
+        for e in R.entries:
+            if not e["kind"].startswith(("SESSION", "HTF", "CONT")):
+                continue
+            n = int(e["i"])
+            e["mkt"] = e["entry"]
+            e["entry_mode"], e["retest_bars"] = P.entry_mode, P.retest_bars
+            sell = e["dir"] == "SELL"
+            if P.entry_mode == "retest":
+                lim = (h[n] + l[n]) / 2
+                if (sell and lim <= e["mkt"]) or (not sell and lim >= e["mkt"]):
+                    lim = e["mkt"]
+                e["entry"] = float(lim)
+                fi = None
+                for k in range(n + 1, min(n + P.retest_bars, N - 1) + 1):
+                    if (h[k] >= lim) if sell else (l[k] <= lim):
+                        fi = k
+                        break
+                e["fill_i"] = fi
+                e["fill"] = "filled" if fi is not None else ("missed" if n + P.retest_bars <= N - 1 else "pending")
+                e["hit_from"] = fi if fi is not None else None
+                e["text"] = f"{tf} {e['text'].split(' · ')[0].replace(tf + ' ', '', 1)} · LIMIT {e['entry']:.5g} (signal close {e['mkt']:.5g}) · SL {e['sl']:.5g}"
+                x1 = T[min(n + P.retest_bars, N - 1)]
+                bias_lines.append(dict(x0=T[n], x1=x1, y=float(lim), color="#f5a623", dash="dot", width=1))
+            else:
+                e["fill_i"], e["fill"], e["hit_from"] = n, "filled", n + 1
+            dist = abs(e["entry"] - e["sl"])
+            e["sl_dist"], e["sl_cap"], e["sl_ok"] = float(dist), NAN, True
+            if P.max_sl_adr > 0 and d1m is not None:
+                m_ = int(np.searchsorted(d1m + 24 * 3600e3, t2[n], side="right"))
+                if m_ >= 5:
+                    adr = float(np.mean(d1["high"].to_numpy(float)[max(m_ - 14, 0):m_] - d1["low"].to_numpy(float)[max(m_ - 14, 0):m_]))
+                    e["sl_cap"] = P.max_sl_adr * adr
+                    e["sl_ok"] = bool(dist <= e["sl_cap"])
+    else:
+        for e in R.entries:
+            e.setdefault("sl_ok", True)
+            e.setdefault("fill", "filled")
     if drop:
         bias_lines[:] = [x for x in bias_lines if id(x) not in drop]
         bias_lbls[:] = [x for x in bias_lbls if id(x) not in drop]
@@ -888,37 +933,40 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
 
     def _hit(e):
         sl_ = e.get("sl")
-        if sl_ is None or isn(sl_):
-            return False
-        a_ = int(e["i"]) + 1
-        if a_ > last:
+        a_ = e.get("hit_from", int(e["i"]) + 1)
+        if sl_ is None or isn(sl_) or a_ is None or a_ > last or e.get("fill", "filled") != "filled":
             return False
         return bool((h[a_:last + 1] >= sl_).any()) if e["dir"] == "SELL" else bool((l[a_:last + 1] <= sl_).any())
 
     def _col(e, ok=True):
-        if _hit(e):
-            return "dead", " · SL HIT"
         if not e.get("pd_ok", True):
             return "dead", " · filtered: pullback in progress"
+        if not e.get("sl_ok", True):
+            return "dead", " · skipped: SL too wide"
+        if e.get("fill") == "missed":
+            return "dead", " · limit not filled"
+        if _hit(e):
+            return "dead", " · SL HIT"
         al = s_ == 2 and ((e["dir"] == "BUY" and d_ == 1) or (e["dir"] == "SELL" and d_ == -1))
         if not ok:
             return "dead", ""
         if not al:
             return "dead", " · against current bias"
-        return ("bull" if e["dir"] == "BUY" else "bear"), ""
+        st_ = {"pending": " · LIMIT pending", "filled": " · filled" if e.get("entry_mode") == "retest" else ""}.get(e.get("fill"), "")
+        return ("bull" if e["dir"] == "BUY" else "bear"), st_
     if tf in SESSION_TFS and P.show_sess:
         for e in R.entries:
             if e["kind"].startswith("HTF") and e["i"] >= today_start:
                 tm = (e["time"] + step_c).tz_convert(P.tz).strftime("%H:%M")
-                c_, x_ = _col(e); today_lines.append((f"{'+'.join(e['swept_htf'])} REVERSAL · {e['dir']} entry {fmtp(e['entry'])} ({tm}) · sweep + CISD{x_}", c_))
+                c_, x_ = _col(e); today_lines.append((f"{'+'.join(e['swept_htf'])} REVERSAL · {e['dir']} {'limit' if e.get('entry_mode') == 'retest' else 'entry'} {fmtp(e['entry'])} ({tm}) · sweep + CISD{x_}", c_))
             if e["kind"].startswith("CONT") and e["i"] >= today_start:
                 tm = (e["time"] + step_c).tz_convert(P.tz).strftime("%H:%M")
                 why = "structure break" if e.get("cont_mode") == "break" else "pullback sweep + CISD"
-                c_, x_ = _col(e); today_lines.append((f"CONTINUATION · {e['dir']} entry {fmtp(e['entry'])} ({tm}) · {why}{x_}", c_))
+                c_, x_ = _col(e); today_lines.append((f"CONTINUATION · {e['dir']} {'limit' if e.get('entry_mode') == 'retest' else 'entry'} {fmtp(e['entry'])} ({tm}) · {why}{x_}", c_))
             if e["kind"].startswith("SESSION") and e["i"] >= today_start:
                 tm = (e["time"] + step_c).tz_convert(P.tz).strftime("%H:%M")
                 c_, x_ = _col(e, e["valid"])
-                today_lines.append((f"{e['prof'].replace(' reversal', '').upper()} · {e['dir']} entry {fmtp(e['entry'])} "
+                today_lines.append((f"{e['prof'].replace(' reversal', '').upper()} · {e['dir']} {'limit' if e.get('entry_mode') == 'retest' else 'entry'} {fmtp(e['entry'])} "
                                     f"({tm}) · {'VALID' if e['valid'] else 'INVALIDATED (' + ('Buy' if e['dir'] == 'BUY' else 'Sell') + ' 50% line broken)'}{x_}", c_))
         for nm, arm, sw, dn in (("SELL", armS, swS, -1), ("BUY", armB, swB, 1)):
             if arm and sw is not None and stt[last] == 2:
