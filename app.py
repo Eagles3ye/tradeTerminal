@@ -90,15 +90,15 @@ with st.sidebar:
     cont_pivot = st.slider("Continuation swing size (bars each side)", 1, 5, 2,
                            help="1 = tiny 3-candle swings (more signals, more fakes). 2 = default. Bigger = only clean pullbacks.")
     cont_window = st.number_input("Continuation: bars allowed after the break", 5, 300, 96 if interval == "15m" else 48, key=f"cw_{interval}")
-    pd_filter = st.checkbox("Premium / discount filter (sells only in premium, buys only in discount)", True)
+    pd_filter = st.checkbox("Premium / discount filter (sells only in premium, buys only in discount)", False)
     pd_range = st.selectbox("Premium/discount range", ["Daily", "H4", "Weekly"], disabled=not pd_filter,
                             help="Range = previous closed candle + the current one. 50% line = equilibrium. A sell is blocked while a pullback up from the range low has not yet reached the 50% line (buys mirror it).")
     pd_need_sweep = st.checkbox("Pullback must also sweep the previous H4 high/low", False, disabled=not pd_filter)
     pd_fresh_bars = st.slider("New low/high = made within last N bars", 1, 20, 6, disabled=not pd_filter)
     pd_fresh_zone = st.slider("... or entry within the outer % of the range", 0, 40, 15, 5, disabled=not pd_filter) / 100
-    entry_mode = st.selectbox("Entry price", ["Retest (limit at signal candle midpoint)", "Market (signal close)"])
+    entry_mode = st.selectbox("Entry price", ["Market (signal close)", "Retest (limit at signal candle midpoint)"])
     retest_bars = st.number_input("Limit stays valid (bars)", 1, 30, 8 if interval == "15m" else 4, key=f"rb_{interval}")
-    max_sl_adr = st.slider("Max SL distance (% of avg daily range, 0 = off)", 0, 100, 30, 5) / 100
+    max_sl_adr = st.slider("Max SL distance (% of avg daily range, 0 = off)", 0, 100, 0, 5) / 100
     ny_clock = st.checkbox("Follow New York clock", False)
     lon_only = st.checkbox("New York checks London only", True)
     max_cisd = st.slider("Max candles after sweep for CISD", 1, 30, 12 if interval == "15m" else 6, key=f"mc_{interval}",
