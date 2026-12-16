@@ -31,10 +31,10 @@ PARAMS = be.Params(scan_bars=30,         # other indicator inputs = Pine default
                    cont_pivot=2,         # continuation swing size, bars each side: 1 = tiny dips (more signals), 2 = default, 3+ = cleaner
                    cont_mode="break",   # continuation: "break" = swing break -> pullback -> close past the last lower high; "cisd" = pullback sweep + CISD
                    check_validity=True,  # False = ignore the 7H 50% lines: every bias + sweep + CISD entry is sent
-                   pd_filter=True,       # premium/discount filter: sells only in premium, buys only in discount (False = off)
+                   pd_filter=False,      # premium/discount filter (False = off, True = on)
                    pd_range="1d",
-                   entry_mode="retest",  # "retest" = limit at the signal candle midpoint (alert says LIMIT); "market" = signal close
-                   max_sl_adr=0.30)      # skip entries whose SL is wider than 30% of the average daily range (0 = off)
+                   entry_mode="market",  # "market" = signal close (default); "retest" = limit at the signal candle midpoint (alert says LIMIT)
+                   max_sl_adr=0.0)       # 0 = off; e.g. 0.30 skips entries whose SL is wider than 30% of the average daily range
 # ==============================================================================
 
 BIAS_NAME = {"WD": "Weekly / Daily", "DH4": "Daily / H4"}
