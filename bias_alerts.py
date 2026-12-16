@@ -23,6 +23,7 @@ KINDS = {"SESSION", "HTF", "CONT"}       # SESSION = reversal (7H session sweep 
                                          # CONT = continuation (swing break + pullback + structure break), H4 / H2 = old "sweep entry" alerts
                                          # remove a name to stop those alerts
 CONT_WINDOW = {"30m": 48, "15m": 96}     # continuation: bars after the swing break in which the pullback sweep must happen
+RETEST_BARS = {"30m": 4, "15m": 8}        # limit entry stays valid this many candles after the signal (= 2 hours)
 MAX_CISD = {"30m": 6, "15m": 12}         # max candles after the sweep for the CISD (12 x 15m = same 3 hours)
 RECENT = {"30m": 2, "15m": 3, "2h": 2, "4h": 2}   # only alert for events from the last N closed bars of that timeframe
 PARAMS = be.Params(scan_bars=30,         # other indicator inputs = Pine defaults
@@ -31,7 +32,9 @@ PARAMS = be.Params(scan_bars=30,         # other indicator inputs = Pine default
                    cont_mode="break",   # continuation: "break" = swing break -> pullback -> close past the last lower high; "cisd" = pullback sweep + CISD
                    check_validity=True,  # False = ignore the 7H 50% lines: every bias + sweep + CISD entry is sent
                    pd_filter=True,       # premium/discount filter: sells only in premium, buys only in discount (False = off)
-                   pd_range="1d")        # range for it: "1d" (default), "4h" or "1w"
+                   pd_range="1d",
+                   entry_mode="retest",  # "retest" = limit at the signal candle midpoint (alert says LIMIT); "market" = signal close
+                   max_sl_adr=0.30)      # skip entries whose SL is wider than 30% of the average daily range (0 = off)
 # ==============================================================================
 
 BIAS_NAME = {"WD": "Weekly / Daily", "DH4": "Daily / H4"}
@@ -54,7 +57,7 @@ def events(bases: dict, frames: dict, recent_only: bool = True) -> list[dict]:
             if df is None or len(df) < 100:
                 continue
             for b in BIAS_SOURCES:
-                P = replace(PARAMS, use_wd=(b == "WD"), max_cisd=MAX_CISD[tf], cont_window=CONT_WINDOW[tf],
+                P = replace(PARAMS, use_wd=(b == "WD"), max_cisd=MAX_CISD[tf], cont_window=CONT_WINDOW[tf], retest_bars=RETEST_BARS[tf],
                               show_cont="CONT" in KINDS, show_htf_sweep="HTF" in KINDS)
                 R = be.run(df, tf, f, P)
                 for e in R.entries:
@@ -63,6 +66,8 @@ def events(bases: dict, frames: dict, recent_only: bool = True) -> list[dict]:
                     if ak is None or ak not in KINDS or not _recent(e, len(df), tf, recent_only):
                         continue
                     if not e["valid"]:                 # 7H 50% setup invalidated -> no alert
+                        continue
+                    if not e.get("sl_ok", True):       # SL wider than the cap -> no alert
                         continue
                     if not e.get("pd_ok", True):       # premium/discount filter -> no alert
                         continue
@@ -94,6 +99,7 @@ def event_key(sym: str, e: dict) -> str:
 def build_message(ev: dict, name: str, pip: float, crypto: bool, fmt) -> str:
     buy = ev["dir"] == "BUY"
     entry, sl = ev["entry"], ev["sl"]
+    ref = ev.get("mkt", entry)                 # signal close (entry itself is the limit price in retest mode)
     risk = abs(entry - sl)
     sl_txt = f"-{risk / entry * 100:.2f}%" if crypto else f"-{risk / pip:.0f} pips"
     tfu = ev["tf"].upper().replace("30M", "M30").replace("15M", "M15").replace("2H", "H2").replace("4H", "H4")
@@ -109,13 +115,13 @@ def build_message(ev: dict, name: str, pip: float, crypto: bool, fmt) -> str:
     if ev["alert_kind"] == "CONT":
         if ev.get("cont_mode") == "break":
             lines.append(f"Closed {'above' if buy else 'below'} pullback {'high' if buy else 'low'} : {fmt(ev['break_level'])}")
-            lines.append(f"{tfu} : Structure-break entry : {fmt(entry)}")
+            lines.append(f"{tfu} : Structure-break entry : {fmt(ref)}")
         else:
             lines.append(f"Swept pullback {'low' if buy else 'high'} : {fmt(ev['sweep_level'])}")
-            lines.append(f"{tfu} : CISD entry : {fmt(entry)}")
+            lines.append(f"{tfu} : CISD entry : {fmt(ref)}")
     elif ev["alert_kind"] == "HTF":
         lines.append(f"Swept : {' + '.join(ev['swept_htf'])} candle {'low' if buy else 'high'}")
-        lines.append(f"{tfu} : CISD entry : {fmt(entry)}")
+        lines.append(f"{tfu} : CISD entry : {fmt(ref)}")
     elif ev["alert_kind"] == "SESSION":
         if ev.get("swept_htf"):
             lines.append(f"Also swept : {' + '.join(ev['swept_htf'])} candle {'low' if buy else 'high'}")
@@ -127,9 +133,12 @@ def build_message(ev: dict, name: str, pip: float, crypto: bool, fmt) -> str:
             lines.append(f"7H setup : VALID ({nm} {'Buy' if d == 1 else 'Sell'} 50% line {fmt(lvl)} intact)")
         else:
             lines.append(f"7H setup : VALID (reversal of {nm} {'bullish' if d == 1 else 'bearish'} session)")
-        lines.append(f"{tfu} : CISD entry : {fmt(entry)}")
+        lines.append(f"{tfu} : CISD entry : {fmt(ref)}")
     else:
         lines.append(f"Swept {'low' if buy else 'high'} : {fmt(ev['sweep_level'])}")
-        lines.append(f"{ev['alert_kind']} close (entry ref) : {fmt(entry)}")
+        lines.append(f"{ev['alert_kind']} close (entry ref) : {fmt(ref)}")
+    if ev.get("entry_mode") == "retest":
+        lines.append(f"👉 LIMIT {ev['dir']} : {fmt(entry)} (retest of the signal candle midpoint)")
+        lines.append(f"Cancel if not filled within {ev['retest_bars']} candles")
     lines.append(f"SL : {fmt(sl)} ({sl_txt}, {'pullback extreme' if ev['alert_kind'] == 'CONT' else 'sweep extreme'})")
     return "\n".join(lines)
