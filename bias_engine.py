@@ -67,6 +67,11 @@ class Params:
     cont_window: int = 48          # bars after the break in which the pullback sweep must happen
     check_validity: bool = True    # False = ignore the 7H 50% lines completely (every bias + sweep + CISD entry is valid)
     hide_invalid: bool = True      # remove the Sweep/CISD drawings of setups whose 7H 50% line was invalidated
+    pd_filter: bool = True         # premium/discount filter: sells only above 50% of the range, buys only below
+    pd_range: str = "1d"           # range = previous closed candle + current one, on "4h", "1d" or "1w"
+    pd_fresh_bars: int = 6         # an entry at a low/high made within the last N chart bars counts as "new low/high" -> allowed
+    pd_fresh_zone: float = 0.15    # ... or an entry inside the outer 15% of the range at that extreme
+    pd_need_sweep: bool = False    # also require that the pullback peak swept the previous closed H4 high/low
     show_tp: bool = False
     rr: float = 2.0
     tz: str = "Asia/Kolkata"       # display timezone for the table date
@@ -797,6 +802,57 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
             drop |= {id(o) for o in objs if o is not None}
         R.entries.append(e)
     R.entries.sort(key=lambda x: x["i"])
+    # --- premium / discount filter (range = previous closed HTF candle + the current one, up to the entry bar)
+    if P.pd_filter and tf in SESSION_TFS and frames.get(P.pd_range) is not None and len(frames[P.pd_range]):
+        fdf = frames[P.pd_range]
+        fms = ms(fdf.index)
+        plen = {"4h": 4 * 3600e3, "1d": 24 * 3600e3, "1w": 7 * 24 * 3600e3}[P.pd_range]
+        t_ = np.asarray(t, float)
+        plen_ms = plen
+        for e in R.entries:
+            e["pd_ok"], e["pd"], e["pd_zone"] = True, NAN, ""
+            if not e["kind"].startswith(("SESSION", "HTF", "CONT")):
+                continue
+            n = int(e["i"])
+            k = int(np.searchsorted(fms + plen_ms, t_[n], side="right")) - 1
+            if k < 0:
+                continue
+            j = int(np.searchsorted(t_, fms[k]))
+            if j >= n or t_[j] - fms[k] > plen_ms / 3:      # not enough chart history -> do not filter
+                continue
+            hi, lo = float(np.max(h[j:n + 1])), float(np.min(l[j:n + 1]))
+            if hi <= lo:
+                continue
+            mid = (hi + lo) / 2
+            pos = (e["entry"] - lo) / (hi - lo)
+            e["pd"] = pos
+            sell = e["dir"] == "SELL"
+            if sell:   # pullback = bounce up from the range low
+                x = j + int(np.where(l[j:n + 1] == lo)[0][-1])          # bar of the range low
+                fresh = (n - x <= P.pd_fresh_bars) or pos <= P.pd_fresh_zone
+                pk = x + int(np.argmax(h[x:n + 1]))
+                reached = h[pk] >= mid
+            else:      # pullback = dip down from the range high
+                x = j + int(np.where(h[j:n + 1] == hi)[0][-1])
+                fresh = (n - x <= P.pd_fresh_bars) or pos >= 1 - P.pd_fresh_zone
+                pk = x + int(np.argmin(l[x:n + 1]))
+                reached = l[pk] <= mid
+            e["pd_zone"] = "premium" if (pos >= 0.5) == sell else "discount"
+            swept = True
+            if P.pd_need_sweep:
+                f4 = frames.get("4h")
+                swept = False
+                if f4 is not None and len(f4):
+                    f4m = ms(f4.index)
+                    q = int(np.searchsorted(f4m + 4 * 3600e3, t_[pk], side="right")) - 1
+                    if q >= 0:
+                        swept = bool(h[pk] > f4["high"].iloc[q]) if sell else bool(l[pk] < f4["low"].iloc[q])
+            e["pd_ok"] = bool(fresh or (reached and swept))
+    else:
+        for e in R.entries:
+            e.setdefault("pd_ok", True)
+            e.setdefault("pd", NAN)
+            e.setdefault("pd_zone", "")
     if drop:
         bias_lines[:] = [x for x in bias_lines if id(x) not in drop]
         bias_lbls[:] = [x for x in bias_lbls if id(x) not in drop]
@@ -842,6 +898,8 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
     def _col(e, ok=True):
         if _hit(e):
             return "dead", " · SL HIT"
+        if not e.get("pd_ok", True):
+            return "dead", " · filtered: pullback in progress"
         al = s_ == 2 and ((e["dir"] == "BUY" and d_ == 1) or (e["dir"] == "SELL" and d_ == -1))
         if not ok:
             return "dead", ""
