@@ -276,13 +276,15 @@ def resample(df: pd.DataFrame, interval: str) -> pd.DataFrame:
     return out
 
 
-def resample_fx(df: pd.DataFrame, interval: str = "4h") -> pd.DataFrame:
-    """Aggregate to 4h bars whose boundaries sit at 17:00/21:00/01:00/... New York time."""
+def resample_fx(df: pd.DataFrame, interval: str = "4h", origin=None) -> pd.DataFrame:
+    """Aggregate to bars whose boundaries sit at 17:00 New York (4h: 17/21/1/5/9/13, 1D: 17:00, 1W: Sunday 17:00),
+    the TradingView forex convention."""
     agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
     ny = df.tz_convert("America/New_York")
     shifted = ny.copy()
     shifted.index = ny.index.tz_localize(None) - pd.Timedelta(hours=17)
-    out = shifted.resample(interval).agg(agg).dropna(subset=["open"])
+    rs = shifted.resample(interval, origin=origin) if origin is not None else shifted.resample(interval)
+    out = rs.agg(agg).dropna(subset=["open"])
     out.index = (out.index + pd.Timedelta(hours=17)).tz_localize(
         "America/New_York", ambiguous=True, nonexistent="shift_forward").tz_convert("UTC").as_unit("ns")
     return out[~out.index.duplicated(keep="last")].sort_index()
@@ -321,12 +323,34 @@ def _paginate(prov: Provider, sym: str, interval: str, limit: int) -> pd.DataFra
     return out.tail(limit)
 
 
+FX_ALIGNED = ("2h", "4h", "1d", "1w")
+_H1: dict = {}
+
+
+def _hourly(prov: Provider, sym: str, need: int) -> pd.DataFrame:
+    """1h bars shared by the 2h/4h/1d/1w builds of one symbol (one fetch, cached for 2 minutes)."""
+    key = (prov.name, sym)
+    hit = _H1.get(key)
+    if hit and time.time() - hit[0] < 120 and hit[2] >= need:
+        return hit[1]
+    df = _paginate(prov, sym, "1h", need)
+    _H1[key] = (time.time(), df, need)
+    return df
+
+
 def get_bars(symbol: str, interval: str, limit: int = 1500) -> pd.DataFrame:
     """Fetch `limit` most-recent bars for a Vela-style symbol and interval."""
     prov, sym = resolve(symbol)
-    if getattr(prov, "fx_align", False) and interval == "4h":
-        raw = _paginate(prov, sym, "1h", limit * 4 + 8)
-        return resample_fx(raw, "4h").tail(limit)
+    if getattr(prov, "fx_align", False) and interval in FX_ALIGNED:
+        # every forex candle >= 2h is aggregated from 1h bars so that it opens at 17:00 New York (TradingView)
+        rule, per, origin = {"2h": ("2h", 2, None), "4h": ("4h", 4, None), "1d": ("1D", 24, None),
+                             "1w": ("168h", 24 * 5, pd.Timestamp("2000-01-02"))}[interval]
+        if interval == "1d":
+            limit = min(limit, 500)
+        if interval == "1w":
+            limit = min(limit, 80)                       # ~1.5 years of weeks is plenty for the bias; saves API calls
+        raw = _hourly(prov, sym, max(10000, limit * per + 8))
+        return resample_fx(raw, rule, origin).tail(limit)
     if interval in prov.native:
         return _paginate(prov, sym, interval, limit)
     src, factor = _source_interval(prov, interval)
