@@ -1,8 +1,10 @@
 name: htf-bias-alerts
 
 on:
-  schedule:
-    - cron: "2,17,32,47 * * * *"   # 2 min after every 15m close; in 30m-only mode the :17/:47 runs exit at once
+  # Telegram alerts are PAUSED so the Twelve Data quota is used only by the web app.
+  # To turn them back on, remove the "#" in front of the next two lines:
+  # schedule:
+  #   - cron: "2,17,32,47 * * * *"   # 2 min after every 15m close; in 30m-only mode the :17/:47 runs exit at once
   workflow_dispatch:             # lets you run it manually from the Actions tab
 
 permissions:
