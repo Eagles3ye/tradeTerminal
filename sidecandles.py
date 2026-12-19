@@ -1,0 +1,98 @@
+"""Side candles: the 7H session candles drawn as real candles in a narrow panel on the right of the chart.
+
+Shows the previous day's New York candle + today's Asia, London and New York candles (the one in progress is tagged "live").
+Pure display: it does not touch the session boxes, the engine or the alerts.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+import bias_engine as be
+
+NAMES = {1: "ASIA", 2: "LONDON", 3: "NEW YORK"}
+SHORT = {1: "ASIA", 2: "LDN", 3: "NY"}
+LABC = {1: "#9598a1", 2: "#2962ff", 3: "#089981"}
+
+
+def session_candles(chart: pd.DataFrame, ny_clock: bool = False) -> list[dict]:
+    """[previous day's New York] + [today's Asia, London, New York] as OHLC dicts (same windows as the session boxes)."""
+    if len(chart) < 10:
+        return []
+    T = chart.index
+    step = T[-1] - T[-2]
+    tzs = "America/New_York" if ny_clock else "Asia/Kolkata"
+    wins = ("1900-0200", "0200-0900", "0900-1600") if ny_clock else ("0430-1130", "1130-1830", "1830-0130")
+    loc = T.tz_convert(tzs)
+    mins = (loc.hour * 60 + loc.minute).to_numpy()
+    lab = np.zeros(len(T), int)
+    for code, w in zip((1, 2, 3), wins):
+        lab[be._in(mins, *be._sess(w))] = code
+
+    runs = []                                     # contiguous bars of one session
+    s = 0
+    for i in range(1, len(T) + 1):
+        if i == len(T) or lab[i] != lab[s] or (T[i] - T[i - 1]) > step * 1.5:
+            if lab[s]:
+                runs.append((int(lab[s]), s, i - 1))
+            s = i
+    if not runs:
+        return []
+    asia = [r for r in runs if r[0] == 1]
+    if not asia:
+        return []
+    a0 = asia[-1][1]                              # start of the latest Asia session = start of "today"
+    prev = [r for r in runs if r[0] == 3 and r[2] < a0]
+    sel = ([prev[-1]] if prev else []) + [r for r in runs if r[1] >= a0]
+
+    nxt = T[-1] + step                            # is the last run still running after the last closed bar?
+    nm = (nxt.tz_convert(tzs).hour * 60 + nxt.tz_convert(tzs).minute)
+    out = []
+    for k, (code, a, b) in enumerate(sel):
+        w = chart.iloc[a:b + 1]
+        live = (b == len(T) - 1) and bool(be._in(np.array([nm]), *be._sess(wins[code - 1]))[0])
+        out.append(dict(code=code, name=NAMES[code], short=SHORT[code], start=a, end=b, live=live,
+                        prev=(k == 0 and bool(prev)), open=float(w["open"].iloc[0]), high=float(w["high"].max()),
+                        low=float(w["low"].min()), close=float(w["close"].iloc[-1])))
+    return out
+
+
+def add_side_candles(fig, go, chart: pd.DataFrame, step, t_lo, bull: str, bear: str, grid: str,
+                     width: float = 0.20, extend: bool = False, ny_clock: bool = False, has_vol: bool = False) -> int:
+    """Adds a panel on the right that shares the price scale of the main chart. Returns the number of candles drawn."""
+    cs = session_candles(chart, ny_clock)
+    if not cs:
+        return 0
+    width = min(max(width, 0.10), 0.35)
+    x0 = 1.0 - width
+    ydom = list(fig.layout.yaxis.domain or (0, 1))
+    fig.update_layout(xaxis=dict(domain=[0, x0 - 0.012]))
+    if has_vol:                                   # volume sub-chart keeps the main chart's width
+        fig.update_layout(xaxis2=dict(domain=[0, x0 - 0.012]))
+    yrange = list(fig.layout.yaxis.range) if fig.layout.yaxis.range is not None else None
+    # price labels move to the panel's right edge; the main chart keeps its grid
+    fig.update_layout(yaxis=dict(showticklabels=False))
+    n = len(cs)
+    fig.update_layout(
+        xaxis3=dict(domain=[x0, 1.0], anchor="y3", range=[-0.7, n - 0.3], showgrid=False, zeroline=False,
+                    showticklabels=False, fixedrange=True, rangeslider=dict(visible=False)),
+        yaxis3=dict(domain=ydom, anchor="x3", side="right", matches="y", range=yrange, showgrid=False, zeroline=False,
+                    showticklabels=True, tickfont=dict(size=11), showspikes=False))
+    fig.add_trace(go.Candlestick(
+        x=list(range(n)), open=[c["open"] for c in cs], high=[c["high"] for c in cs], low=[c["low"] for c in cs],
+        close=[c["close"] for c in cs], xaxis="x3", yaxis="y3", showlegend=False, hoverinfo="skip",
+        increasing_line_color=bull, increasing_fillcolor=bull, decreasing_line_color=bear, decreasing_fillcolor=bear))
+    for k, c in enumerate(cs):
+        tag = ("prev " if c["prev"] else "") + c["short"] + (" ●" if c["live"] else "")
+        fig.add_annotation(x=k, y=c["high"], xref="x3", yref="y3", text=tag, showarrow=False, textangle=-90,
+                           yshift=6, yanchor="bottom", xanchor="center",
+                           font=dict(size=9, color=LABC[c["code"]]))
+        if extend and not c["live"] and chart.index[c["end"]] >= t_lo:
+            tend = chart.index[c["end"]] + step
+            for y in (c["high"], c["low"]):
+                fig.add_shape(type="line", xref="x", yref="y", x0=max(tend, t_lo), x1=chart.index[-1] + step * 6,
+                              y0=y, y1=y, line=dict(color=LABC[c["code"]], width=1, dash="dot"))
+    # divider between the chart and the panel
+    fig.add_shape(type="line", xref="paper", yref="paper", x0=x0 - 0.006, x1=x0 - 0.006, y0=ydom[0], y1=ydom[1],
+                  line=dict(color=grid, width=1))
+    return n
