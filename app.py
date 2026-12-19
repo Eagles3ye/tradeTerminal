@@ -8,6 +8,7 @@ from plotly.subplots import make_subplots
 from streamlit.components.v1 import html as st_html
 
 import bias_engine as be
+import sidecandles
 import ui
 import vela_data as vd
 from tfutil import drop_forming, period_end
@@ -18,7 +19,7 @@ st.markdown(ui.CSS, unsafe_allow_html=True)
 
 TFS = ["15m", "30m", "2h", "4h", "1d", "1w", "1M"]
 TZS = ["Asia/Kolkata", "Asia/Dubai", "America/New_York", "UTC", "Europe/London", "Asia/Tokyo"]
-MARKETS = ["twelve:XAU/USD", "twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "PAXGUSDT", "BTCUSDT", "ETHUSDT", "Custom…"]
+MARKETS = ["twelve:XAU/USD","twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "PAXGUSDT", "BTCUSDT", "ETHUSDT", "Custom…"]
 BOXC = {"ASIA": "#787b86", "LONDON": "#2962ff", "NEW YORK": "#089981"}
 DOTC = {"wick_hi": "#ff9800", "wick_lo": "#2962ff", "body_hi": "#9c27b0", "body_lo": "#089981"}
 
@@ -58,7 +59,7 @@ with c_sym:
 with c_tf:
     interval = st.segmented_control("Timeframe", TFS, default="30m", label_visibility="collapsed") or "30m"
 with c_bias:
-    bias_src = st.selectbox("Bias for entry filter", ["Daily / H4", "Weekly / Daily"], label_visibility="collapsed", help="Bias used to filter entries")
+    bias_src = st.selectbox("Bias for entry filter", ["Weekly / Daily", "Daily / H4"], label_visibility="collapsed", help="Bias used to filter entries")
 with c_btn:
     if st.button("↻ Refresh", width="stretch"):
         st.cache_data.clear()
@@ -73,16 +74,20 @@ with st.sidebar:
     scan = st.number_input("Scan last N chart bars", 1, 500, 30,
                            help="Same as Pine: HTF signals / dots / A-V lines only inside the last N bars.")
     st.header("Show")
-    show_labels = st.checkbox("Labels", False)
-    show_lines = st.checkbox("HTF A/V lines", False)
+    show_labels = st.checkbox("Labels", True)
+    show_lines = st.checkbox("HTF A/V lines", True)
     show_bos = st.checkbox("BOS line", True)
     show_inv = st.checkbox("Invalidation line", True)
-    show_wick = st.checkbox("High/low dots", False)
-    show_body = st.checkbox("Body A/V dots", False)
+    show_wick = st.checkbox("High/low dots", True)
+    show_body = st.checkbox("Body A/V dots", True)
     show_entry = st.checkbox("Entry sweeps (H4 / H2)", True)
     st.header("7H session entry (30m / 15m chart)")
     show_sess = st.checkbox("Session sweep + CISD entries", True)
-    show_box = st.checkbox("Session boxes", False)
+    show_box = st.checkbox("Session boxes", True)
+    side_on = st.checkbox("Side candles: 7H sessions (30m / 15m chart)", False,
+                          help="Previous day's New York candle + today's Asia, London and New York 7H candles, drawn on the right.")
+    side_w = st.slider("Side panel width (%)", 12, 35, 20, disabled=not side_on) / 100
+    side_ext = st.checkbox("Extend session highs / lows across the chart", False, disabled=not side_on)
     show_htf_sweep = st.checkbox("H4 / H2 sweep reversal entries (15m / 30m CISD)", True)
     htf_sources = tuple(st.multiselect("Candles that count as a sweep", ["H4", "H2"], default=["H4", "H2"]))
     show_cont = st.checkbox("Continuation entries (break → pullback sweep → CISD)", True)
@@ -105,7 +110,7 @@ with st.sidebar:
                          help="6 x 30m = 12 x 15m = 3 hours.")
     req_body = st.checkbox("CISD candle body at least 40%", True)
     sl_buf = st.number_input("SL buffer (price)", 0.0, 1000.0, 0.0, format="%.5f")
-    show_sess_inv = st.checkbox("7H session 50% invalidation lines", False)
+    show_sess_inv = st.checkbox("7H session 50% invalidation lines", True)
     check_validity = st.checkbox("Use the 7H 50% line to validate setups (off = every sweep + CISD is valid)", True)
     hide_invalid = st.checkbox("Hide setups whose 7H 50% line is invalidated", True)
     show_tp = st.checkbox("Show target", False)
@@ -220,6 +225,15 @@ fig.update_xaxes(range=[t_lo, tx(N + 6)], showgrid=True, gridcolor=GRID, zerolin
 fig.update_yaxes(showgrid=True, gridcolor=GRID, zeroline=False, side="right", showspikes=True, spikemode="across",
                  spikecolor="#758696", spikethickness=1, spikedash="dot")
 fig.update_yaxes(range=[lo_ - pad, hi_ + pad], row=1, col=1)
+if side_on and interval in be.SESSION_TFS:
+    try:
+        if not sidecandles.add_side_candles(fig, go, chart, step, t_lo, COL["bull"], COL["bear"], GRID,
+                                            width=side_w, extend=side_ext, ny_clock=ny_clock, has_vol=has_vol):
+            st.caption("Side candles: not enough session data yet.")
+    except Exception as ex:                       # display-only feature: never break the page
+        st.caption(f"Side candles unavailable: {type(ex).__name__}")
+elif side_on:
+    st.caption("Side candles show on the 30m / 15m chart only.")
 
 # ---------------------------------------------------------------- dashboard above the chart
 def _val(v):
