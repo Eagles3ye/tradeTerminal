@@ -87,7 +87,8 @@ with st.sidebar:
     side_on = st.checkbox("Side candles: 7H sessions (30m / 15m chart)", False,
                           help="Previous day's New York candle + today's Asia, London and New York 7H candles, drawn on the right.")
     side_place = st.selectbox("Side candles placement", ["Inside chart", "Right panel"], disabled=not side_on)
-    side_w = st.slider("Side candles size (% of chart width)", 8, 35, 14, disabled=not side_on) / 100
+    side_w = st.slider("Side candles spacing (% of chart width)", 8, 35, 8, disabled=not side_on) / 100
+    side_body = st.slider("Side candle body width (chart bars)", 1, 20, 6, disabled=not side_on)
     side_ext = st.checkbox("Extend session highs / lows across the chart", False, disabled=not side_on)
     side_sweep = st.checkbox("Sweep lines on side candles (session took out the previous session's high / low)", True, disabled=not side_on)
     show_htf_sweep = st.checkbox("H4 / H2 sweep reversal entries (15m / 30m CISD)", True)
@@ -232,7 +233,7 @@ if side_on and interval in be.SESSION_TFS:
         if side_place == "Inside chart":
             ok_ = sidecandles.add_inline_candles(fig, go, chart, step, t_lo, COL["bull"], COL["bear"], view_bars,
                                                  width=side_w, extend=side_ext, ny_clock=ny_clock,
-                                                 sweeps=side_sweep, lon_only=lon_only)
+                                                 sweeps=side_sweep, lon_only=lon_only, body=side_body)
         else:
             ok_ = sidecandles.add_side_candles(fig, go, chart, step, t_lo, COL["bull"], COL["bear"], GRID,
                                                width=max(side_w, 0.12), extend=side_ext, ny_clock=ny_clock,
