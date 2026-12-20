@@ -129,3 +129,49 @@ def add_side_candles(fig, go, chart: pd.DataFrame, step, t_lo, bull: str, bear: 
     fig.add_shape(type="line", xref="paper", yref="paper", x0=x0 - 0.006, x1=x0 - 0.006, y0=ydom[0], y1=ydom[1],
                   line=dict(color=grid, width=1))
     return n
+
+
+def add_inline_candles(fig, go, chart: pd.DataFrame, step, t_lo, bull: str, bear: str, view_bars: int,
+                       width: float = 0.14, extend: bool = False, ny_clock: bool = False,
+                       sweeps: bool = True, lon_only: bool = True) -> int:
+    """Draws the session candles inside the main chart, in the empty space to the right of the last candle
+    (same time axis, same price scale, they move and zoom with the chart). Returns the number of candles drawn."""
+    cs = session_candles(chart, ny_clock)
+    if not cs:
+        return 0
+    n = len(cs)
+    span = min(max(width, 0.06), 0.40) * max(view_bars, 60)          # bars of chart width used by all candles
+    gap = max(3, int(round(span / n)))                                # bars between two candles
+    last = chart.index[-1]
+    xs = [last + step * (3 + gap * k) for k in range(n)]
+    x_end = xs[-1] + step * (gap * 0.75)
+    fig.add_trace(go.Candlestick(
+        x=xs, open=[c["open"] for c in cs], high=[c["high"] for c in cs], low=[c["low"] for c in cs],
+        close=[c["close"] for c in cs], showlegend=False, hoverinfo="skip",
+        increasing_line_color=bull, increasing_fillcolor=bull, decreasing_line_color=bear, decreasing_fillcolor=bear))
+    for k, c in enumerate(cs):
+        tag = ("prev " if c["prev"] else "") + c["short"] + (" ●" if c["live"] else "")
+        fig.add_annotation(x=xs[k], y=c["high"], xref="x", yref="y", text=tag, showarrow=False, yshift=6,
+                           yanchor="bottom", xanchor="center", font=dict(size=10, color=LABC[c["code"]]))
+        if extend and not c["live"] and chart.index[c["end"]] >= t_lo:
+            tend = chart.index[c["end"]] + step
+            for y in (c["high"], c["low"]):
+                fig.add_shape(type="line", xref="x", yref="y", x0=max(tend, t_lo), x1=x_end, y0=y, y1=y,
+                              line=dict(color=LABC[c["code"]], width=1, dash="dot"))
+    if sweeps:
+        for w in sweep_lines(cs, lon_only):
+            col = bear if w["side"] == "H" else bull
+            x1 = xs[w["k"]] + step * (gap * 0.45)
+            fig.add_shape(type="line", xref="x", yref="y", x0=xs[w["ref"]], x1=x1, y0=w["level"], y1=w["level"],
+                          line=dict(color=col, width=1.5, dash="solid" if w["back"] else "dash"))
+            fig.add_annotation(x=x1, y=w["level"], xref="x", yref="y", showarrow=False, xanchor="left",
+                               yanchor="bottom" if w["side"] == "H" else "top", text="swept" if w["back"] else "break",
+                               font=dict(size=9, color=col))
+    fig.update_layout(xaxis=dict(range=[t_lo, x_end]))
+    yr = fig.layout.yaxis.range
+    if yr is not None:                                                # make sure every session candle is visible
+        lo = min(float(yr[0]), min(c["low"] for c in cs))
+        hi = max(float(yr[1]), max(c["high"] for c in cs))
+        pad = (hi - lo) * 0.04
+        fig.update_layout(yaxis=dict(range=[lo - pad if lo < float(yr[0]) else lo, hi + pad if hi > float(yr[1]) else hi]))
+    return n
