@@ -99,7 +99,7 @@ def add_side_candles(fig, go, chart: pd.DataFrame, step, t_lo, bull: str, bear: 
     fig.update_layout(yaxis=dict(showticklabels=False))
     n = len(cs)
     fig.update_layout(
-        xaxis3=dict(domain=[x0, 1.0], anchor="y3", range=[-0.7, n - 0.3], showgrid=False, zeroline=False,
+        xaxis3=dict(domain=[x0, 1.0], anchor="y3", range=[-1.5, n - 0.3], showgrid=False, zeroline=False,
                     showticklabels=False, fixedrange=True, rangeslider=dict(visible=False)),
         yaxis3=dict(domain=ydom, anchor="x3", side="right", matches="y", range=yrange, showgrid=False, zeroline=False,
                     showticklabels=True, tickfont=dict(size=11), showspikes=False))
