@@ -143,8 +143,8 @@ def add_inline_candles(fig, go, chart: pd.DataFrame, step, t_lo, bull: str, bear
     span = min(max(width, 0.06), 0.40) * max(view_bars, 60)          # bars of chart width used by all candles
     gap = max(4, int(round(span / n)))                                # bars between two candles
     last = chart.index[-1]
-    xs = [last + step * (6 + gap * k) for k in range(n)]
-    x_end = xs[-1] + step * (gap * 0.75)
+    xs = [last + step * (2 + gap * k) for k in range(n)]
+    x_end = xs[-1] + step * (gap * 0.6)
     fig.add_trace(go.Candlestick(
         x=xs, open=[c["open"] for c in cs], high=[c["high"] for c in cs], low=[c["low"] for c in cs],
         close=[c["close"] for c in cs], showlegend=False, hoverinfo="skip",
