@@ -57,8 +57,33 @@ def session_candles(chart: pd.DataFrame, ny_clock: bool = False) -> list[dict]:
     return out
 
 
+def sweep_lines(cs: list[dict], lon_only: bool = True) -> list[dict]:
+    """Sessions that took out the previous session's high / low (same reference rule as the session sweep logic):
+    Asia -> previous New York, London -> Asia, New York -> London (or Asia+London when lon_only is off)."""
+    out = []
+    for k, c in enumerate(cs):
+        if c["code"] == 1:
+            refs = [j for j in range(k) if cs[j]["code"] == 3][-1:]
+        elif c["code"] == 2:
+            refs = [j for j in range(k) if cs[j]["code"] == 1][-1:]
+        else:
+            lon = [j for j in range(k) if cs[j]["code"] == 2][-1:]
+            asia = [j for j in range(k) if cs[j]["code"] == 1][-1:]
+            refs = lon if (lon_only or not asia) else (lon + asia if lon else asia)
+        if not refs:
+            continue
+        jh = max(refs, key=lambda j: cs[j]["high"])           # session holding the reference high / low
+        jl = min(refs, key=lambda j: cs[j]["low"])
+        if c["high"] > cs[jh]["high"]:
+            out.append(dict(ref=jh, k=k, level=cs[jh]["high"], side="H", back=c["close"] < cs[jh]["high"]))
+        if c["low"] < cs[jl]["low"]:
+            out.append(dict(ref=jl, k=k, level=cs[jl]["low"], side="L", back=c["close"] > cs[jl]["low"]))
+    return out
+
+
 def add_side_candles(fig, go, chart: pd.DataFrame, step, t_lo, bull: str, bear: str, grid: str,
-                     width: float = 0.20, extend: bool = False, ny_clock: bool = False, has_vol: bool = False) -> int:
+                     width: float = 0.20, extend: bool = False, ny_clock: bool = False, has_vol: bool = False,
+                     sweeps: bool = True, lon_only: bool = True) -> int:
     """Adds a panel on the right that shares the price scale of the main chart. Returns the number of candles drawn."""
     cs = session_candles(chart, ny_clock)
     if not cs:
@@ -92,6 +117,14 @@ def add_side_candles(fig, go, chart: pd.DataFrame, step, t_lo, bull: str, bear: 
             for y in (c["high"], c["low"]):
                 fig.add_shape(type="line", xref="x", yref="y", x0=max(tend, t_lo), x1=chart.index[-1] + step * 6,
                               y0=y, y1=y, line=dict(color=LABC[c["code"]], width=1, dash="dot"))
+    if sweeps:
+        for w in sweep_lines(cs, lon_only):
+            col = bear if w["side"] == "H" else bull
+            fig.add_shape(type="line", xref="x3", yref="y3", x0=w["ref"], x1=w["k"] + 0.45, y0=w["level"], y1=w["level"],
+                          line=dict(color=col, width=1.5, dash="solid" if w["back"] else "dash"))
+            fig.add_annotation(x=w["k"] + 0.45, y=w["level"], xref="x3", yref="y3", showarrow=False, xanchor="left",
+                               yanchor="bottom" if w["side"] == "H" else "top", text="swept" if w["back"] else "break",
+                               font=dict(size=8, color=col))
     # divider between the chart and the panel
     fig.add_shape(type="line", xref="paper", yref="paper", x0=x0 - 0.006, x1=x0 - 0.006, y0=ydom[0], y1=ydom[1],
                   line=dict(color=grid, width=1))
