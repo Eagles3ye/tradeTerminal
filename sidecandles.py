@@ -144,7 +144,7 @@ def add_inline_candles(fig, go, chart: pd.DataFrame, step, t_lo, bull: str, bear
     body = max(4, int(body))                                          # candle body width, in chart bars
     gap = max(body + 2, int(round(span / n)))                         # distance between two candle centres, in bars
     last = chart.index[-1]
-    xs = [last + step * (2 + body / 2 + gap * k) for k in range(n)]
+    xs = [last + step * (10 + body / 2 + gap * k) for k in range(n)]
     x_end = xs[-1] + step * (body / 2 + gap * 0.75)
     for k, c in enumerate(cs):                                        # candles drawn as shapes -> exact body width
         col = bull if c["close"] >= c["open"] else bear
