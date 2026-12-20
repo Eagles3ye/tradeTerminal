@@ -141,11 +141,11 @@ def add_inline_candles(fig, go, chart: pd.DataFrame, step, t_lo, bull: str, bear
         return 0
     n = len(cs)
     span = min(max(width, 0.06), 0.40) * max(view_bars, 60)          # bars of chart width used by all candles
-    body = max(1, int(body))                                          # candle body width, in chart bars
+    body = max(4, int(body))                                          # candle body width, in chart bars
     gap = max(body + 2, int(round(span / n)))                         # distance between two candle centres, in bars
     last = chart.index[-1]
     xs = [last + step * (2 + body / 2 + gap * k) for k in range(n)]
-    x_end = xs[-1] + step * (body / 2 + gap * 0.5)
+    x_end = xs[-1] + step * (body / 2 + gap * 0.75)
     for k, c in enumerate(cs):                                        # candles drawn as shapes -> exact body width
         col = bull if c["close"] >= c["open"] else bear
         fig.add_shape(type="line", xref="x", yref="y", x0=xs[k], x1=xs[k], y0=c["low"], y1=c["high"],
