@@ -86,7 +86,8 @@ with st.sidebar:
     show_box = st.checkbox("Session boxes", True)
     side_on = st.checkbox("Side candles: 7H sessions (30m / 15m chart)", False,
                           help="Previous day's New York candle + today's Asia, London and New York 7H candles, drawn on the right.")
-    side_w = st.slider("Side panel width (%)", 12, 35, 20, disabled=not side_on) / 100
+    side_place = st.selectbox("Side candles placement", ["Inside chart", "Right panel"], disabled=not side_on)
+    side_w = st.slider("Side candles size (% of chart width)", 8, 35, 14, disabled=not side_on) / 100
     side_ext = st.checkbox("Extend session highs / lows across the chart", False, disabled=not side_on)
     side_sweep = st.checkbox("Sweep lines on side candles (session took out the previous session's high / low)", True, disabled=not side_on)
     show_htf_sweep = st.checkbox("H4 / H2 sweep reversal entries (15m / 30m CISD)", True)
@@ -228,8 +229,15 @@ fig.update_yaxes(showgrid=True, gridcolor=GRID, zeroline=False, side="right", sh
 fig.update_yaxes(range=[lo_ - pad, hi_ + pad], row=1, col=1)
 if side_on and interval in be.SESSION_TFS:
     try:
-        if not sidecandles.add_side_candles(fig, go, chart, step, t_lo, COL["bull"], COL["bear"], GRID,
-                                            width=side_w, extend=side_ext, ny_clock=ny_clock, has_vol=has_vol, sweeps=side_sweep, lon_only=lon_only):
+        if side_place == "Inside chart":
+            ok_ = sidecandles.add_inline_candles(fig, go, chart, step, t_lo, COL["bull"], COL["bear"], view_bars,
+                                                 width=side_w, extend=side_ext, ny_clock=ny_clock,
+                                                 sweeps=side_sweep, lon_only=lon_only)
+        else:
+            ok_ = sidecandles.add_side_candles(fig, go, chart, step, t_lo, COL["bull"], COL["bear"], GRID,
+                                               width=max(side_w, 0.12), extend=side_ext, ny_clock=ny_clock,
+                                               has_vol=has_vol, sweeps=side_sweep, lon_only=lon_only)
+        if not ok_:
             st.caption("Side candles: not enough session data yet.")
     except Exception as ex:                       # display-only feature: never break the page
         st.caption(f"Side candles unavailable: {type(ex).__name__}")
