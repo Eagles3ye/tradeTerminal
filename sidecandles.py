@@ -141,7 +141,7 @@ def add_inline_candles(fig, go, chart: pd.DataFrame, step, t_lo, bull: str, bear
         return 0
     n = len(cs)
     span = min(max(width, 0.06), 0.40) * max(view_bars, 60)          # bars of chart width used by all candles
-    gap = max(1, int(round(span / n)))                                # bars between two candles
+    gap = max(8, int(round(span / n)))                                # bars between two candles
     last = chart.index[-1]
     xs = [last + step * (6 + gap * k) for k in range(n)]
     x_end = xs[-1] + step * (gap * 0.75)
