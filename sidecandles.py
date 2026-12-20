@@ -103,13 +103,10 @@ def add_side_candles(fig, go, chart: pd.DataFrame, step, t_lo, bull: str, bear: 
                     showticklabels=False, fixedrange=True, rangeslider=dict(visible=False)),
         yaxis3=dict(domain=ydom, anchor="x3", side="right", matches="y", range=yrange, showgrid=False, zeroline=False,
                     showticklabels=True, tickfont=dict(size=11), showspikes=False))
-        BODY = 0.8                      # body width: 0.1 (thin) ... 1.0 (touching); the distance between candles stays 1.0
-    for k, c in enumerate(cs):
-        col = bull if c["close"] >= c["open"] else bear
-        fig.add_shape(type="line", xref="x3", yref="y3", x0=k, x1=k, y0=c["low"], y1=c["high"],
-                      line=dict(color=col, width=1.5))
-        fig.add_shape(type="rect", xref="x3", yref="y3", x0=k - BODY / 2, x1=k + BODY / 2,
-                      y0=c["open"], y1=c["close"], fillcolor=col, line=dict(color=col, width=1))
+    fig.add_trace(go.Candlestick(
+        x=list(range(n)), open=[c["open"] for c in cs], high=[c["high"] for c in cs], low=[c["low"] for c in cs],
+        close=[c["close"] for c in cs], xaxis="x3", yaxis="y3", showlegend=False, hoverinfo="skip",
+        increasing_line_color=bull, increasing_fillcolor=bull, decreasing_line_color=bear, decreasing_fillcolor=bear))
     for k, c in enumerate(cs):
         tag = ("prev " if c["prev"] else "") + c["short"] + (" ●" if c["live"] else "")
         fig.add_annotation(x=k, y=c["high"], xref="x3", yref="y3", text=tag, showarrow=False, textangle=-90,
