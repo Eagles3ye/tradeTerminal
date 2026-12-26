@@ -59,7 +59,7 @@ with c_sym:
 with c_tf:
     interval = st.segmented_control("Timeframe", TFS, default="30m", label_visibility="collapsed") or "30m"
 with c_bias:
-    bias_src = st.selectbox("Bias for entry filter", ["Weekly / Daily", "Daily / H4"], label_visibility="collapsed", help="Bias used to filter entries")
+    bias_src = st.selectbox("Bias for entry filter", ["Daily / H4", "Weekly / Daily"], label_visibility="collapsed", help="Bias used to filter entries")
 with c_btn:
     if st.button("↻ Refresh", width="stretch"):
         st.cache_data.clear()
@@ -74,12 +74,12 @@ with st.sidebar:
     scan = st.number_input("Scan last N chart bars", 1, 500, 30,
                            help="Same as Pine: HTF signals / dots / A-V lines only inside the last N bars.")
     st.header("Show")
-    show_labels = st.checkbox("Labels", True)
-    show_lines = st.checkbox("HTF A/V lines", True)
+    show_labels = st.checkbox("Labels", False)
+    show_lines = st.checkbox("HTF A/V lines", False)
     show_bos = st.checkbox("BOS line", True)
     show_inv = st.checkbox("Invalidation line", True)
-    show_wick = st.checkbox("High/low dots", True)
-    show_body = st.checkbox("Body A/V dots", True)
+    show_wick = st.checkbox("High/low dots", False)
+    show_body = st.checkbox("Body A/V dots", False)
     show_entry = st.checkbox("Entry sweeps (H4 / H2)", True)
     st.header("7H session entry (30m / 15m chart)")
     show_sess = st.checkbox("Session sweep + CISD entries", True)
@@ -114,7 +114,7 @@ with st.sidebar:
                          help="6 x 30m = 12 x 15m = 3 hours.")
     req_body = st.checkbox("CISD candle body at least 40%", True)
     sl_buf = st.number_input("SL buffer (price)", 0.0, 1000.0, 0.0, format="%.5f")
-    show_sess_inv = st.checkbox("7H session 50% invalidation lines", True)
+    show_sess_inv = st.checkbox("7H session 50% invalidation lines", False)
     check_validity = st.checkbox("Use the 7H 50% line to validate setups (off = every sweep + CISD is valid)", True)
     hide_invalid = st.checkbox("Hide setups whose 7H 50% line is invalidated", True)
     show_tp = st.checkbox("Show target", False)
