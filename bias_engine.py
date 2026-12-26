@@ -75,6 +75,8 @@ class Params:
     entry_mode: str = "market"     # "retest": limit at the midpoint of the signal candle; "market": enter at the signal close
     retest_bars: int = 4           # bars after the signal in which the limit order may fill (else "not filled")
     max_sl_adr: float = 0.0        # skip entries whose SL distance (entry -> SL) is > this x average daily range (0 = off)
+    use_oc: bool = True            # "OC rejection" bias source (open-close level of two same-direction HTF candles)
+    oc_age: int = 20               # an OC level stays active this many HTF candles (or until a candle closes through it)
     show_tp: bool = False
     rr: float = 2.0
     tz: str = "Asia/Kolkata"       # display timezone for the table date
@@ -128,27 +130,59 @@ def contain(t: np.ndarray, htf_open: np.ndarray) -> np.ndarray:
     return np.searchsorted(htf_open, t, side="right") - 1
 
 
-def htf_signals(df: pd.DataFrame, L: int, R: int) -> dict:
-    """Pine f_htf(), values per HTF bar *before* the [1] shift: sweeps, A/V rejections, A and V levels."""
+def htf_signals(df: pd.DataFrame, L: int, R: int, use_oc: bool = True, oc_age: int = 20) -> dict:
+    """Pine f_htf(), values per HTF bar *before* the [1] shift: sweeps, A/V rejections, A and V levels,
+    plus the OC (open-close level) rejections and the price level that produced each signal."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     N = len(df)
     ph = pivot_high(np.maximum(o, c), L, R)
     pl = pivot_low(np.minimum(o, c), L, R)
-    swH, swL, rejA, rejV = (np.zeros(N, bool) for _ in range(4))
+    swH, swL, rejA, rejV, ocS, ocB = (np.zeros(N, bool) for _ in range(6))
     A, V = np.full(N, np.nan), np.full(N, np.nan)
+    lvlBear, lvlBull = np.full(N, np.nan), np.full(N, np.nan)
     a = v = NAN
+    bullOC: list = []                       # [level, created_index]: two bullish candles in a row -> level below price
+    bearOC: list = []
     for k in range(N):
         if k > 0:
             swH[k] = h[k] > h[k - 1] and c[k] < h[k - 1]
             swL[k] = l[k] < l[k - 1] and c[k] > l[k - 1]
         rejA[k] = (not isn(a)) and h[k] >= a and max(o[k], c[k]) < a
         rejV[k] = (not isn(v)) and l[k] <= v and min(o[k], c[k]) > v
+        if use_oc:
+            bullOC[:] = [x for x in bullOC if k - x[1] <= oc_age and c[k] > x[0]]   # drop old / closed-through levels
+            bearOC[:] = [x for x in bearOC if k - x[1] <= oc_age and c[k] < x[0]]
+            touchB = [x[0] for x in bullOC if l[k] <= x[0] < c[k]]       # wick into the level, close back above
+            touchS = [x[0] for x in bearOC if h[k] >= x[0] > c[k]]       # wick into the level, close back below
+            ocB[k] = bool(touchB)
+            ocS[k] = bool(touchS)
+            bullOC[:] = [x for x in bullOC if x[0] not in touchB]        # a level is used once
+            bearOC[:] = [x for x in bearOC if x[0] not in touchS]
+        # level that produced the signal (sweeps -> the swept extreme, rejections -> the A / V / OC level)
+        if swH[k]:
+            lvlBear[k] = h[k - 1]
+        elif rejA[k]:
+            lvlBear[k] = a
+        elif ocS[k]:
+            lvlBear[k] = max(touchS)
+        if swL[k]:
+            lvlBull[k] = l[k - 1]
+        elif rejV[k]:
+            lvlBull[k] = v
+        elif ocB[k]:
+            lvlBull[k] = max(touchB)
+        if use_oc and k > 0:                # a new level is born when this candle and the previous one have the same colour
+            if c[k] > o[k] and c[k - 1] > o[k - 1]:
+                bullOC.append([c[k - 1], k])
+            if c[k] < o[k] and c[k - 1] < o[k - 1]:
+                bearOC.append([c[k - 1], k])
         if not isn(ph[k]):
             a = ph[k]
         if not isn(pl[k]):
             v = pl[k]
         A[k], V[k] = a, v
-    return dict(swH=swH, swL=swL, rejA=rejA, rejV=rejV, high=h, low=l, time=ms(df.index).astype(float), A=A, V=V)
+    return dict(swH=swH, swL=swL, rejA=rejA, rejV=rejV, ocS=ocS, ocB=ocB, lvlBear=lvlBear, lvlBull=lvlBull,
+                high=h, low=l, time=ms(df.index).astype(float), A=A, V=V)
 
 
 def map_prev(t: np.ndarray, htf_open: np.ndarray, arr: np.ndarray, fill=np.nan):
@@ -161,11 +195,11 @@ def map_prev(t: np.ndarray, htf_open: np.ndarray, arr: np.ndarray, fill=np.nan):
     return out
 
 
-def mapped_sig(t: np.ndarray, frame: pd.DataFrame, L: int, R: int) -> dict:
-    s = htf_signals(frame, L, R)
+def mapped_sig(t: np.ndarray, frame: pd.DataFrame, L: int, R: int, use_oc: bool = True, oc_age: int = 20) -> dict:
+    s = htf_signals(frame, L, R, use_oc, oc_age)
     ho = ms(frame.index)
     m = {k: map_prev(t, ho, v, fill=(False if v.dtype == bool else np.nan)) for k, v in s.items()}
-    for k in ("swH", "swL", "rejA", "rejV"):
+    for k in ("swH", "swL", "rejA", "rejV", "ocS", "ocB"):
         m[k] = np.array([bool(x) for x in m[k]])
     k = contain(t, ho)
     m["newH"] = np.concatenate([[False], k[1:] != k[:-1]])
@@ -189,20 +223,21 @@ def run_engine(df: pd.DataFrame, tf_step: pd.Timedelta, sig: dict, P: Params) ->
     bLvl = bInv = bFrom = bInvT = bTime = NAN
     sDead = bDead = False
     d, state, src, srcTime = 0, 0, "None", NAN
+    srcLvl = NAN
     useLvl = useInv = confT = lvlT = invT = NAN
     hT = lT = pHiT = pLoT = NAN
     hh = ll = NAN
 
-    out = {k: [] for k in ("dir", "state", "src", "srcTime", "useLvl", "useInv", "confT", "lvlT", "invT")}
+    out = {k: [] for k in ("dir", "state", "src", "srcTime", "useLvl", "useInv", "confT", "lvlT", "invT", "srcLvl")}
     for n in range(N):
         newH = bool(sig["newH"][n])
         inW = n > N - 1 - P.scan_bars
-        bearS = bool(sig["swH"][n] or sig["rejA"][n])
-        bullS = bool(sig["swL"][n] or sig["rejV"][n])
-        bearT = ("High sweep + A rejection" if sig["swH"][n] and sig["rejA"][n]
-                 else "High sweep" if sig["swH"][n] else "A rejection")
-        bullT = ("Low sweep + V rejection" if sig["swL"][n] and sig["rejV"][n]
-                 else "Low sweep" if sig["swL"][n] else "V rejection")
+        bearS = bool(sig["swH"][n] or sig["rejA"][n] or sig["ocS"][n])
+        bullS = bool(sig["swL"][n] or sig["rejV"][n] or sig["ocB"][n])
+        bearT = " + ".join(x for x, f in (("High sweep", sig["swH"][n]), ("A rejection", sig["rejA"][n]),
+                                          ("OC rejection", sig["ocS"][n])) if f)
+        bullT = " + ".join(x for x, f in (("Low sweep", sig["swL"][n]), ("V rejection", sig["rejV"][n]),
+                                          ("OC rejection", sig["ocB"][n])) if f)
         eTime = sig["time"][n]
         if newH or isn(hh):
             pHiT, pLoT = hT, lT
@@ -231,6 +266,7 @@ def run_engine(df: pd.DataFrame, tf_step: pd.Timedelta, sig: dict, P: Params) ->
                 i += 1
             d, src, srcTime = flip, "Opposite BOS (flip)", float(t[n])
             useLvl, useInv, lvlT, invT, confT = useInv, leg, invT, legT, float(tc[n])
+            srcLvl = useLvl                      # the level that was broken
 
         # 2. new HTF signal (candle giving both directions ignored)
         fresh = False
@@ -240,6 +276,7 @@ def run_engine(df: pd.DataFrame, tf_step: pd.Timedelta, sig: dict, P: Params) ->
                 d, state = newDir, 1
                 src = bearT if bearS else bullT
                 srcTime = eTime
+                srcLvl = float(sig["lvlBear"][n] if bearS else sig["lvlBull"][n])
                 useLvl = useInv = NAN
                 fresh = True
 
@@ -285,7 +322,7 @@ def run_engine(df: pd.DataFrame, tf_step: pd.Timedelta, sig: dict, P: Params) ->
         if not isn(ePl[n]):
             vLvl, vBar = ePl[n], n - R
 
-        for k, v in zip(out, (d, state, src, srcTime, useLvl, useInv, confT, lvlT, invT)):
+        for k, v in zip(out, (d, state, src, srcTime, useLvl, useInv, confT, lvlT, invT, srcLvl)):
             out[k].append(v)
     return {k: (np.array(v, dtype=object) if k == "src" else np.array(v, dtype=float)) for k, v in out.items()}
 
@@ -306,6 +343,15 @@ def map_engine(t_chart: np.ndarray, run_df: pd.DataFrame, eng: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------- sessions
+def _lvl_name(src: str) -> str:
+    """What the 'HTF level' card value is, for the (first) source in the label."""
+    if "Opposite BOS" in src:
+        return "broken level"
+    first = src.split(" + ")[0]
+    return {"High sweep": "swept high", "Low sweep": "swept low", "A rejection": "A level", "V rejection": "V level",
+            "OC rejection": "OC level"}.get(first, "level")
+
+
 def _sess(s: str) -> tuple[int, int]:
     a, b = s.split("-")
     return int(a[:2]) * 60 + int(a[2:]), int(b[:2]) * 60 + int(b[2:])
@@ -332,7 +378,7 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
     # chart-level HTF signal frame (marks, A/V lines) and BOS-engine configuration
     htf_name = {"15m": "1w" if P.use_wd else "1d", "30m": "1w" if P.use_wd else "1d", "2h": "1d", "4h": "1d", "1d": "1w", "1w": "1M", "1M": "3M"}[tf]
     htf_df = frames[htf_name]
-    S = mapped_sig(t, htf_df, L, Rr)
+    S = mapped_sig(t, htf_df, L, Rr, P.use_oc, P.oc_age)
 
     if tf in ("4h", "1d", "1w", "1M"):           # engine runs on the chart bars
         run_df, tf_df, direct = chart, frames[{"4h": "1d", "1d": "1w", "1w": "1M", "1M": "3M"}[tf]], True
@@ -342,11 +388,12 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
         run_df, tf_df, direct = frames[run_name], frames[tf_name], False
         run_step = STEP[run_name]
     tr = ms(run_df.index)
-    ES = mapped_sig(tr, tf_df, L, Rr)
+    ES = mapped_sig(tr, tf_df, L, Rr, P.use_oc, P.oc_age)
     eng = run_engine(run_df, run_step, ES, P)
     E = eng if direct else map_engine(t, run_df, eng)
     dr, stt, src, srcT, uL, uI, cT, lT_, iT = (E[k] for k in ("dir", "state", "src", "srcTime", "useLvl",
                                                               "useInv", "confT", "lvlT", "invT"))
+    srcL = E["srcLvl"]
 
     # HTF candle high/low times (for signal labels)
     newHtf = S["newH"]
@@ -431,20 +478,20 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
                 ll, loT = l[n], float(t[n])
 
         # --- HTF signal marks
-        bearSig = bool(S["swH"][n] or S["rejA"][n])
-        bullSig = bool(S["swL"][n] or S["rejV"][n])
+        bearSig = bool(S["swH"][n] or S["rejA"][n] or S["ocS"][n])
+        bullSig = bool(S["swL"][n] or S["rejV"][n] or S["ocB"][n])
         dTime = S["time"][n]
         if P.show_labels and inWin[n] and not isn(dTime) and dTime != (0 if isn(lastMark) else lastMark) \
                 and (bearSig or bullSig):
             lastMark = dTime
             if bearSig:
-                txt = ("High sweep + A rejection" if S["swH"][n] and S["rejA"][n]
-                       else "High sweep" if S["swH"][n] else "A rejection")
+                txt = " + ".join(x for x, f in (("High sweep", S["swH"][n]), ("A rejection", S["rejA"][n]),
+                                                ("OC rejection", S["ocS"][n])) if f)
                 htf_lbl.append(dict(dir=-1, x=to_ts(dTime if isn(pHiT) else pHiT), y=float(S["high"][n]), text=txt,
                                     color="#ffffff", bg="#800000", up=False, size=9))
             if bullSig:
-                txt = ("Low sweep + V rejection" if S["swL"][n] and S["rejV"][n]
-                       else "Low sweep" if S["swL"][n] else "V rejection")
+                txt = " + ".join(x for x, f in (("Low sweep", S["swL"][n]), ("V rejection", S["rejV"][n]),
+                                                ("OC rejection", S["ocB"][n])) if f)
                 htf_lbl.append(dict(dir=1, x=to_ts(dTime if isn(pLoT) else pLoT), y=float(S["low"][n]), text=txt,
                                     color="#ffffff", bg="#008080", up=True, size=9))
 
@@ -983,6 +1030,7 @@ def run(chart: pd.DataFrame, tf: str, frames: dict, P: Params) -> Result:
     R.table = [
         ("HTF source", str(src[last]), "dim"),
         ("HTF date", "-" if isn(srcT[last]) else to_ts(srcT[last]).tz_convert(P.tz).strftime("%Y-%m-%d"), "dim"),
+        ("HTF level", "-" if isn(srcL[last]) else f"{fmtp(float(srcL[last]))} ({_lvl_name(str(src[last]))})", "dim"),
         ("LTF BOS level", fmtp(uL[last]), "dim"),
         ("Invalidation", fmtp(uI[last]), "dim"),
         ("Bias", side + status, "bull" if d_ == 1 else "bear" if d_ == -1 else "dim"),
