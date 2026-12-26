@@ -19,7 +19,7 @@ st.markdown(ui.CSS, unsafe_allow_html=True)
 
 TFS = ["15m", "30m", "2h", "4h", "1d", "1w", "1M"]
 TZS = ["Asia/Kolkata", "Asia/Dubai", "America/New_York", "UTC", "Europe/London", "Asia/Tokyo"]
-MARKETS = ["twelve:XAU/USD", "twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "PAXGUSDT", "BTCUSDT", "ETHUSDT", "Custom…"]
+MARKETS = ["twelve:EUR/USD", "twelve:GBP/USD", "twelve:NZD/USD", "PAXGUSDT", "BTCUSDT", "ETHUSDT", "Custom…"]
 BOXC = {"ASIA": "#787b86", "LONDON": "#2962ff", "NEW YORK": "#089981"}
 DOTC = {"wick_hi": "#ff9800", "wick_lo": "#2962ff", "body_hi": "#9c27b0", "body_lo": "#089981"}
 
@@ -59,7 +59,7 @@ with c_sym:
 with c_tf:
     interval = st.segmented_control("Timeframe", TFS, default="30m", label_visibility="collapsed") or "30m"
 with c_bias:
-    bias_src = st.selectbox("Bias for entry filter", ["Daily / H4", "Weekly / Daily"], label_visibility="collapsed", help="Bias used to filter entries")
+    bias_src = st.selectbox("Bias for entry filter", ["Weekly / Daily", "Daily / H4"], label_visibility="collapsed", help="Bias used to filter entries")
 with c_btn:
     if st.button("↻ Refresh", width="stretch"):
         st.cache_data.clear()
@@ -74,16 +74,17 @@ with st.sidebar:
     scan = st.number_input("Scan last N chart bars", 1, 500, 30,
                            help="Same as Pine: HTF signals / dots / A-V lines only inside the last N bars.")
     st.header("Show")
-    show_labels = st.checkbox("Labels", False)
-    show_lines = st.checkbox("HTF A/V lines", False)
+    show_labels = st.checkbox("Labels", True)
+    show_lines = st.checkbox("HTF A/V lines", True)
     show_bos = st.checkbox("BOS line", True)
     show_inv = st.checkbox("Invalidation line", True)
-    show_wick = st.checkbox("High/low dots", False)
-    show_body = st.checkbox("Body A/V dots", False)
+    show_wick = st.checkbox("High/low dots", True)
+    show_body = st.checkbox("Body A/V dots", True)
     show_entry = st.checkbox("Entry sweeps (H4 / H2)", True)
     st.header("7H session entry (30m / 15m chart)")
     show_sess = st.checkbox("Session sweep + CISD entries", True)
-    show_box = st.checkbox("Session boxes", False)
+    use_oc = st.checkbox("OC rejection as a bias source (open-close level)", True)
+    show_box = st.checkbox("Session boxes", True)
     side_on = st.checkbox("Side candles: 7H sessions (30m / 15m chart)", False,
                           help="Previous day's New York candle + today's Asia, London and New York 7H candles, drawn on the right.")
     side_place = st.selectbox("Side candles placement", ["Inside chart", "Right panel"], disabled=not side_on)
@@ -113,7 +114,7 @@ with st.sidebar:
                          help="6 x 30m = 12 x 15m = 3 hours.")
     req_body = st.checkbox("CISD candle body at least 40%", True)
     sl_buf = st.number_input("SL buffer (price)", 0.0, 1000.0, 0.0, format="%.5f")
-    show_sess_inv = st.checkbox("7H session 50% invalidation lines", False)
+    show_sess_inv = st.checkbox("7H session 50% invalidation lines", True)
     check_validity = st.checkbox("Use the 7H 50% line to validate setups (off = every sweep + CISD is valid)", True)
     hide_invalid = st.checkbox("Hide setups whose 7H 50% line is invalidated", True)
     show_tp = st.checkbox("Show target", False)
@@ -123,7 +124,7 @@ with st.sidebar:
 P = be.Params(left=int(left), right=int(right), scan_bars=int(scan), show_labels=show_labels, show_lines=show_lines,
               show_bos=show_bos, show_inv=show_inv, show_wick=show_wick, show_body=show_body, show_entry=show_entry,
               show_sess=show_sess, show_box=show_box, use_wd=bias_src == "Weekly / Daily", ny_clock=ny_clock,
-              lon_only=lon_only, max_cisd=int(max_cisd), req_body=req_body, sl_buf=float(sl_buf), show_tp=show_tp, show_sess_inv=show_sess_inv, hide_invalid=hide_invalid, check_validity=check_validity, entry_mode="retest" if entry_mode.startswith("Retest") else "market", retest_bars=int(retest_bars), max_sl_adr=float(max_sl_adr), pd_filter=pd_filter, pd_need_sweep=pd_need_sweep, pd_fresh_bars=int(pd_fresh_bars), pd_fresh_zone=float(pd_fresh_zone), pd_range={"Daily": "1d", "H4": "4h", "Weekly": "1w"}[pd_range], show_cont=show_cont, show_htf_sweep=show_htf_sweep, htf_sources=htf_sources, cont_mode=cont_mode, cont_pivot=int(cont_pivot), cont_window=int(cont_window),
+              lon_only=lon_only, max_cisd=int(max_cisd), req_body=req_body, sl_buf=float(sl_buf), show_tp=show_tp, show_sess_inv=show_sess_inv, hide_invalid=hide_invalid, check_validity=check_validity, entry_mode="retest" if entry_mode.startswith("Retest") else "market", retest_bars=int(retest_bars), max_sl_adr=float(max_sl_adr), use_oc=use_oc, pd_filter=pd_filter, pd_need_sweep=pd_need_sweep, pd_fresh_bars=int(pd_fresh_bars), pd_fresh_zone=float(pd_fresh_zone), pd_range={"Daily": "1d", "H4": "4h", "Weekly": "1w"}[pd_range], show_cont=show_cont, show_htf_sweep=show_htf_sweep, htf_sources=htf_sources, cont_mode=cont_mode, cont_pivot=int(cont_pivot), cont_window=int(cont_window),
               rr=float(rr), tz=tz)
 
 try:
